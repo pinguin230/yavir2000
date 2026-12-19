@@ -1,4 +1,4 @@
-import type { ServicePointDto } from '../../shared/schemas.js';
+import type { ListItemDto, ServicePointDto } from '../../shared/schemas.js';
 
 const UKRAINIAN_MONTHS = [
   'Січень',
@@ -80,4 +80,32 @@ export function getPointStateForMonth(
   if (relevant.length === 0) return 'none';
   if (relevant.some((e) => e.status === 'planned')) return 'planned';
   return 'completed';
+}
+
+/** 'all', a built-in month state, or the id of an admin-defined status. */
+export type StatusFilter = 'all' | PointMonthState | number;
+
+function eventsOfMonth(point: ServicePointDto, month: string | 'all') {
+  return month === 'all' ? point.events : point.events.filter((e) => e.serviceMonth === month);
+}
+
+export function matchesStatus(
+  point: ServicePointDto,
+  month: string | 'all',
+  filter: StatusFilter,
+): boolean {
+  if (filter === 'all') return true;
+  if (typeof filter === 'number') {
+    return eventsOfMonth(point, month).some((e) => e.customStatusId === filter);
+  }
+  return getPointStateForMonth(point, month) === filter;
+}
+
+export function customStatusNames(
+  point: ServicePointDto,
+  month: string | 'all',
+  statuses: ListItemDto[],
+): string[] {
+  const used = new Set(eventsOfMonth(point, month).map((e) => e.customStatusId));
+  return statuses.filter((s) => used.has(s.id)).map((s) => s.name);
 }

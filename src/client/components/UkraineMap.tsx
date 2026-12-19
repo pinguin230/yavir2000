@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import L from 'leaflet';
+import { loadMapView, saveMapView } from '../lib/map-view.js';
 import {
   Check,
   Compass,
@@ -27,6 +28,7 @@ import type { ComputedRoadRoute } from '../lib/route-engine.js';
 export type MapLayerStyle = 'clean' | 'streets' | 'satellite';
 
 interface UkraineMapProps {
+  viewOwner: string;
   points: ServicePointDto[];
   selectedPointId: string | null;
   selectedMonth: string | 'all';
@@ -149,6 +151,7 @@ function buildYavirMarkerHtml(
 }
 
 export function UkraineMap({
+  viewOwner,
   points,
   selectedPointId,
   selectedMonth,
@@ -171,7 +174,8 @@ export function UkraineMap({
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const previewPinRef = useRef<L.Marker | null>(null);
 
-  const [layerStyle, setLayerStyle] = useState<MapLayerStyle>('clean');
+  const [savedView] = useState(() => loadMapView(localStorage, viewOwner));
+  const [layerStyle, setLayerStyle] = useState<MapLayerStyle>(savedView.layer ?? 'clean');
   const [searchOpenMobile, setSearchOpenMobile] = useState(false);
   const [locatingMe, setLocatingMe] = useState(false);
   const [contextSpot, setContextSpot] = useState<{
@@ -201,8 +205,8 @@ export function UkraineMap({
     );
 
     const map = L.map(containerRef.current, {
-      center: [UKRAINE_CENTER.lat, UKRAINE_CENTER.lng],
-      zoom: UKRAINE_CENTER.zoom,
+      center: [savedView.lat ?? UKRAINE_CENTER.lat, savedView.lng ?? UKRAINE_CENTER.lng],
+      zoom: savedView.zoom ?? UKRAINE_CENTER.zoom,
       minZoom: 5,
       maxZoom: 19,
       maxBounds,
@@ -266,6 +270,11 @@ export function UkraineMap({
 
     mapRef.current = map;
 
+    map.on('moveend', () => {
+      const { lat, lng } = map.getCenter();
+      saveMapView(localStorage, viewOwner, { lat, lng, zoom: map.getZoom() });
+    });
+
     const ro = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
     });
@@ -293,6 +302,10 @@ export function UkraineMap({
       maxZoom: 19,
     }).addTo(map);
   }, [layerStyle]);
+
+  useEffect(() => {
+    saveMapView(localStorage, viewOwner, { layer: layerStyle });
+  }, [viewOwner, layerStyle]);
 
   useEffect(() => {
     const el = containerRef.current;

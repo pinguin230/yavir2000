@@ -29,6 +29,7 @@ import type {
   ServiceEventDto,
   ServicePointDto,
   ServiceStatus,
+  ListItemDto,
 } from '../shared/schemas.js';
 import { optimizeRouteStops, type RouteNode } from '../shared/routing.js';
 import {
@@ -49,7 +50,8 @@ import {
   getCurrentYearMonth,
   getPointStateForMonth,
   shiftYearMonth,
-  type PointMonthState,
+  matchesStatus,
+  type StatusFilter,
 } from './lib/months.js';
 import { calculateRoadRoute, type ComputedRoadRoute } from './lib/route-engine.js';
 import { LoginScreen } from './components/LoginScreen.js';
@@ -58,6 +60,12 @@ import { UkraineMap } from './components/UkraineMap.js';
 import { PointDetailsPanel } from './components/PointDetailsPanel.js';
 import { PointFormModal } from './components/PointFormModal.js';
 import { AccessModal } from './components/AccessModal.js';
+import { StatusBadges, StatusChips } from './components/StatusChips.js';
+import {
+  CategoryFilter,
+  matchesCategory,
+  type CategoryFilterValue,
+} from './components/CategoryFilter.js';
 import { RoutePlannerPanel } from './components/RoutePlannerPanel.js';
 import { PointsTablePage } from './components/PointsTablePage.js';
 
@@ -170,7 +178,10 @@ export function App() {
   const [selectedMonth, setSelectedMonth] = useState<string | 'all'>(getCurrentYearMonth());
   const [selectedRegion, setSelectedRegion] = useState<string>('all');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | PointMonthState>('all');
+  const [categories, setCategories] = useState<ListItemDto[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterValue>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [statuses, setStatuses] = useState<ListItemDto[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -223,10 +234,21 @@ export function App() {
   }, []);
 
   const loadWorkspaceData = useCallback(async (activeToken: string) => {
-    const [pts, users] = await Promise.all([
+    const [pts, users, cats, sts] = await Promise.all([
       api.listPoints(activeToken),
       api.listAuthorizedUsers(activeToken),
+      api.listItems(activeToken, 'categories'),
+      api.listItems(activeToken, 'statuses'),
     ]);
+    setStatuses(sts);
+    setStatusFilter((current) =>
+      typeof current === 'number' && !sts.some((s) => s.id === current) ? 'all' : current,
+    );
+    setCategories(cats);
+    // a filter on a category that was just removed would hide everything
+    setCategoryFilter((current) =>
+      typeof current === 'number' && !cats.some((c) => c.id === current) ? 'all' : current,
+    );
     setPoints(pts);
     setColleagues(users);
   }, []);
@@ -391,6 +413,7 @@ export function App() {
   const scopedPoints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return points.filter((p) => {
+      if (!matchesCategory(p, categoryFilter)) return false;
       if (selectedRegion !== 'all' && p.region !== selectedRegion) return false;
       if (assigneeFilter === 'mine') {
         if (!session?.email || p.assignedToEmail !== session.email) return false;
@@ -406,7 +429,7 @@ export function App() {
       }
       return true;
     });
-  }, [points, selectedRegion, assigneeFilter, session?.email, searchQuery]);
+  }, [points, categoryFilter, selectedRegion, assigneeFilter, session?.email, searchQuery]);
 
   const monthStats = useMemo(() => {
     let completed = 0;
@@ -426,7 +449,7 @@ export function App() {
   const filteredPoints = useMemo(() => {
     if (statusFilter === 'all') return scopedPoints;
     return scopedPoints.filter(
-      (p) => getPointStateForMonth(p, selectedMonth) === statusFilter,
+      (p) => matchesStatus(p, selectedMonth, statusFilter),
     );
   }, [scopedPoints, statusFilter, selectedMonth]);
 
@@ -837,7 +860,8 @@ export function App() {
           </div>
         )}
 
-        {isFullscreen && activePage === 'table' && (
+        {/* Table and route sheet cover the map controls, so they need their own exit */}
+        {isFullscreen && (activePage === 'table' || mobileTab === 'route') && (
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
@@ -853,6 +877,10 @@ export function App() {
           <PointsTablePage
             points={points}
             colleagues={colleagues}
+            statuses={statuses}
+            categories={categories}
+            categoryFilter={categoryFilter}
+            onCategoryFilterChange={setCategoryFilter}
             currentUserEmail={session.email}
             selectedMonth={selectedMonth}
             selectedRegion={selectedRegion}
@@ -1031,6 +1059,12 @@ export function App() {
                           </select>
                         </div>
 
+                        <CategoryFilter
+                          categories={categories}
+                          value={categoryFilter}
+                          onChange={setCategoryFilter}
+                        />
+
                         <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#f4f4f1] text-[11px]">
                           {(
                             [
@@ -1057,6 +1091,13 @@ export function App() {
                             </button>
                           ))}
                         </div>
+                        <StatusChips
+                          statuses={statuses}
+                          points={scopedPoints}
+                          month={selectedMonth}
+                          value={statusFilter}
+                          onChange={setStatusFilter}
+                        />
                       </div>
 
                       <div className="flex-1 overflow-y-auto divide-y divide-[#f0f0ec]">
@@ -1115,6 +1156,8 @@ export function App() {
                                     {p.address ? ` · ${p.address}` : ''}
                                   </span>
                                 </div>
+
+                                <StatusBadges point={p} month={selectedMonth} statuses={statuses} />
 
                                 <div className="mt-1.5 flex items-center gap-1.5">
                                   <span
@@ -1246,6 +1289,7 @@ export function App() {
               )}
 
               <UkraineMap
+                viewOwner={session.email ?? ''}
                 points={filteredPoints}
                 selectedPointId={selectedPointId}
                 selectedMonth={selectedMonth}
@@ -1311,6 +1355,9 @@ export function App() {
         {selectedPoint && mobileTab !== 'route' && (
           <PointDetailsPanel
             point={selectedPoint}
+            categoryNames={categories
+              .filter((c) => selectedPoint.categoryIds.includes(c.id))
+              .map((c) => c.name)}
             selectedMonth={selectedMonth}
             colleagues={colleagues}
             currentUserEmail={session.email}
@@ -1342,6 +1389,13 @@ export function App() {
               await loadWorkspaceData(token);
               showToast('Запис обслуговування збережено');
             }}
+            token={token}
+            canEditLists={session.role === 'admin'}
+            statuses={statuses}
+            onSetCustomStatus={async (eventId, customStatusId) => {
+              await api.updateEvent(token, eventId, { customStatusId });
+              await loadWorkspaceData(token);
+            }}
             onToggleEventStatus={async (
               event: ServiceEventDto,
               nextStatus: ServiceStatus,
@@ -1365,7 +1419,6 @@ export function App() {
               await api.deleteComment(token, commentId);
               await loadWorkspaceData(token);
             }}
-            onNotify={showToast}
           />
         )}
       </div>
@@ -1453,6 +1506,8 @@ export function App() {
       {/* Create / Edit Object Modal */}
       {(showCreateModal || editingPoint) && (
         <PointFormModal
+          token={token}
+          canEditLists={session.role === 'admin'}
           initialCoords={pickedCoords}
           editingPoint={editingPoint}
           colleagues={colleagues}

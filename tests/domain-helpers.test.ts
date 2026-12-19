@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { reverseGeocode } from '../src/client/lib/geocode.js';
+import { loadMapView, saveMapView } from '../src/client/lib/map-view.js';
 import { detectNearestRegion } from '../src/shared/ukraine.js';
 import {
   formatServiceMonth,
@@ -31,6 +33,7 @@ describe('Ukraine Region Detection, Monthly State & Demo Seed', () => {
       latitude: 50.4,
       longitude: 30.5,
       description: '',
+      categoryIds: [],
       assignedToEmail: null,
       assignedToName: null,
       createdByEmail: 'admin@security.ua',
@@ -40,6 +43,7 @@ describe('Ukraine Region Detection, Monthly State & Demo Seed', () => {
       comments: [],
       events: [
         {
+          customStatusId: null,
           id: 'e1',
           pointId: '11111111-1111-1111-1111-111111111111',
           title: 'ТО листопад',
@@ -61,6 +65,7 @@ describe('Ukraine Region Detection, Monthly State & Demo Seed', () => {
           serviceMonth: '2026-12',
           scheduledDate: '2026-12-20',
           status: 'planned',
+          customStatusId: null,
           performedByEmail: null,
           performedByName: null,
           completedAt: null,
@@ -91,5 +96,59 @@ describe('Ukraine Region Detection, Monthly State & Demo Seed', () => {
     } finally {
       await handle.close();
     }
+  });
+});
+
+describe('Reverse geocoding of a map click', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const answer = (body: unknown, ok = true) =>
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok, json: async () => body })));
+
+  it('returns a short street address and the real region', async () => {
+    answer({
+      display_name: '10, вулиця Шевченка, Стрий, Львівська область, Україна',
+      address: { road: 'вулиця Шевченка', house_number: '10', city: 'Стрий', state: 'Львівська область' },
+    });
+    expect(await reverseGeocode(49.26, 23.85)).toEqual({
+      address: 'вулиця Шевченка, 10, Стрий',
+      region: 'Львівська',
+    });
+  });
+
+  it('recognises Kyiv city, which has no oblast in the answer', async () => {
+    answer({ display_name: 'Хрещатик, Київ', address: { road: 'Хрещатик', city: 'Київ' } });
+    expect(await reverseGeocode(50.45, 30.52)).toEqual({ address: 'Хрещатик, Київ', region: 'м. Київ' });
+  });
+
+  it('returns null when the service has nothing or is unavailable', async () => {
+    answer({ error: 'Unable to geocode' });
+    expect(await reverseGeocode(45, 31)).toBeNull();
+    answer({}, false);
+    expect(await reverseGeocode(45, 31)).toBeNull();
+  });
+});
+
+describe('Remembered map view', () => {
+  const memory = () => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+    };
+  };
+
+  it('keeps layer and area per user', () => {
+    const storage = memory();
+    saveMapView(storage, 'A@x.ua', { lat: 49.8, lng: 24, zoom: 13 });
+    saveMapView(storage, 'a@x.ua', { layer: 'satellite' });
+    expect(loadMapView(storage, 'a@x.ua')).toEqual({ layer: 'satellite', lat: 49.8, lng: 24, zoom: 13 });
+    expect(loadMapView(storage, 'b@x.ua')).toEqual({});
+  });
+
+  it('ignores damaged saved data', () => {
+    const storage = memory();
+    storage.setItem('map-view:a@x.ua', '{broken');
+    expect(loadMapView(storage, 'a@x.ua')).toEqual({});
   });
 });

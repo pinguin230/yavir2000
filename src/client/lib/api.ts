@@ -4,6 +4,7 @@ import type {
   AuthSessionDto,
   CreateEventInput,
   CreatePointInput,
+  ListItemDto,
   PointCommentDto,
   RealtimeMapEvent,
   ServiceEventDto,
@@ -11,6 +12,8 @@ import type {
   UpdateEventInput,
   UpdatePointInput,
 } from '../../shared/schemas.js';
+
+export type ListName = 'equipment' | 'categories' | 'statuses';
 
 export class ApiError extends Error {
   constructor(
@@ -113,6 +116,23 @@ export const api = {
 
   deleteComment(token: string, commentId: string) {
     return apiRequest<void>(token, `/api/comments/${commentId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listItems(token: string, list: ListName) {
+    return apiRequest<ListItemDto[]>(token, `/api/${list}`);
+  },
+
+  addItem(token: string, list: ListName, name: string) {
+    return apiRequest<ListItemDto>(token, `/api/${list}`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  removeItem(token: string, list: ListName, id: number) {
+    return apiRequest<void>(token, `/api/${list}/${id}`, {
       method: 'DELETE',
     });
   },

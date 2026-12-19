@@ -77,6 +77,41 @@ CREATE TABLE IF NOT EXISTS point_comments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_point_comments_point_id ON point_comments (point_id);
+
+DO $$
+BEGIN
+  IF to_regclass('equipment_items') IS NULL THEN
+    CREATE TABLE equipment_items (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    INSERT INTO equipment_items (name) VALUES
+      ('ППК Yavir Hub'), ('Комплект SICH'), ('Ajax Fibra'), ('Оріон NOVA'),
+      ('Пожежне спостерігання 24/7'), ('Відеоспостереження'), ('Тривожна кнопка ГШР'), ('СКУД');
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF to_regclass('point_categories') IS NULL THEN
+    CREATE TABLE point_categories (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    INSERT INTO point_categories (name) VALUES ('Банк'), ('Склад'), ('Приватний будинок');
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS point_category_links (
+  point_id UUID NOT NULL REFERENCES service_points(id) ON DELETE CASCADE,
+  category_id INTEGER NOT NULL REFERENCES point_categories(id) ON DELETE CASCADE,
+  PRIMARY KEY (point_id, category_id)
+);
+
+DO $$
+BEGIN
+  IF to_regclass('event_statuses') IS NULL THEN
+    CREATE TABLE event_statuses (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    INSERT INTO event_statuses (name) VALUES ('Чекає запчастини'), ('Перенесено');
+  END IF;
+END $$;
+
+ALTER TABLE service_events ADD COLUMN IF NOT EXISTS custom_status_id INTEGER
+  REFERENCES event_statuses(id) ON DELETE SET NULL;
 `;
 
 export async function runMigrations(execRaw: (query: string) => Promise<unknown>): Promise<void> {

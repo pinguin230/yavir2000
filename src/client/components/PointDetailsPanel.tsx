@@ -1,9 +1,8 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   Calendar,
   Check,
   Clock,
-  Copy,
   ExternalLink,
   Navigation,
   Pencil,
@@ -20,6 +19,7 @@ import type {
   ServiceEventDto,
   ServicePointDto,
   ServiceStatus,
+  ListItemDto,
 } from '../../shared/schemas.js';
 import {
   buildRecentMonthsOptions,
@@ -28,8 +28,14 @@ import {
   formatServiceMonth,
   getCurrentYearMonth,
 } from '../lib/months.js';
+import { NamedListPicker } from './NamedListPicker.js';
 
 interface PointDetailsPanelProps {
+  token: string;
+  canEditLists: boolean;
+  statuses: ListItemDto[];
+  onSetCustomStatus: (eventId: string, customStatusId: number | null) => Promise<void>;
+  categoryNames: string[];
   point: ServicePointDto;
   selectedMonth: string | 'all';
   colleagues: AuthorizedUserDto[];
@@ -54,7 +60,6 @@ interface PointDetailsPanelProps {
   onDeleteEvent: (eventId: string) => Promise<void>;
   onAddComment: (pointId: string, content: string) => Promise<void>;
   onDeleteComment: (commentId: string) => Promise<void>;
-  onNotify: (msg: string) => void;
 }
 
 function getInitials(name: string): string {
@@ -63,6 +68,11 @@ function getInitials(name: string): string {
 }
 
 export function PointDetailsPanel({
+  token,
+  canEditLists,
+  statuses,
+  onSetCustomStatus,
+  categoryNames,
   point,
   selectedMonth,
   colleagues,
@@ -79,7 +89,6 @@ export function PointDetailsPanel({
   onDeleteEvent,
   onAddComment,
   onDeleteComment,
-  onNotify,
 }: PointDetailsPanelProps) {
   const activeMonth = selectedMonth === 'all' ? getCurrentYearMonth() : selectedMonth;
   const [activeTab, setActiveTab] = useState<'service' | 'notes'>('service');
@@ -90,6 +99,7 @@ export function PointDetailsPanel({
   const [evtDate, setEvtDate] = useState('');
   const [evtStatus, setEvtStatus] = useState<ServiceStatus>('planned');
   const [evtNotes, setEvtNotes] = useState('');
+  const [evtCustomStatus, setEvtCustomStatus] = useState<number | null>(null);
   const [savingEvt, setSavingEvt] = useState(false);
 
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
@@ -99,6 +109,25 @@ export function PointDetailsPanel({
   const [noteDraft, setNoteDraft] = useState('');
 
   const [commentText, setCommentText] = useState('');
+
+  // Mobile bottom sheet: swipe down collapses to the title, once more closes
+  const [collapsed, setCollapsed] = useState(false);
+  const dragStartY = useRef<number | null>(null);
+  useEffect(() => setCollapsed(false), [point.id]);
+
+  function handleDragEnd(y: number) {
+    if (dragStartY.current === null) return;
+    const delta = y - dragStartY.current;
+    dragStartY.current = null;
+    if (delta > 40) {
+      if (collapsed) onClose();
+      else setCollapsed(true);
+    } else if (delta < -40) {
+      setCollapsed(false);
+    } else {
+      setCollapsed((v) => !v);
+    }
+  }
   const [savingComment, setSavingComment] = useState(false);
 
   const monthOptions = buildRecentMonthsOptions(activeMonth);
@@ -151,7 +180,9 @@ export function PointDetailsPanel({
         scheduledDate: evtDate ? evtDate : null,
         status: evtStatus,
         notes: evtNotes.trim(),
+        customStatusId: evtStatus === 'planned' ? evtCustomStatus : null,
       });
+      setEvtCustomStatus(null);
       setEvtTitle('');
       setEvtDate('');
       setEvtNotes('');
@@ -208,31 +239,37 @@ export function PointDetailsPanel({
     >
       {/* Mobile Bottom-Sheet Handle */}
       <div
-        onClick={onClose}
-        className="md:hidden pt-2.5 pb-1 flex justify-center cursor-pointer touch-manipulation"
+        role="button"
+        aria-label={collapsed ? 'Розгорнути картку' : 'Згорнути картку'}
+        onPointerDown={(e) => {
+          dragStartY.current = e.clientY;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerUp={(e) => handleDragEnd(e.clientY)}
+        onPointerCancel={() => {
+          dragStartY.current = null;
+        }}
+        className="md:hidden shrink-0 pt-3 pb-2.5 flex justify-center cursor-grab touch-none"
       >
         <div className="w-10 h-1 rounded-full bg-[#d4d4cf]" />
       </div>
 
       {/* Object Passport Header */}
-      <div className="px-4 sm:px-5 pt-2 md:pt-4 pb-3 border-b border-[#ecece8]">
+      <div className="px-4 sm:px-5 pt-0 md:pt-4 pb-3 border-b border-[#ecece8]">
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 mb-1">
               <span className="inline-flex items-center rounded-full bg-[#f3f3f0] px-2.5 py-0.5 text-[11px] font-medium text-[#111111]">
                 {point.region}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(`${point.latitude}, ${point.longitude}`);
-                  onNotify('Координати скопійовано');
-                }}
-                className="inline-flex items-center gap-1 rounded-full hover:bg-[#f3f3f0] px-2 py-0.5 text-[11px] text-[#767773] hover:text-[#111111] font-mono-num transition cursor-pointer"
-              >
-                {point.latitude.toFixed(4)}, {point.longitude.toFixed(4)}
-                <Copy className="w-2.5 h-2.5" />
-              </button>
+              {categoryNames.map((name) => (
+                <span
+                  key={name}
+                  className="inline-flex items-center rounded-full bg-[#fef7d6] px-2.5 py-0.5 text-[11px] font-medium text-[#111111]"
+                >
+                  {name}
+                </span>
+              ))}
             </div>
 
             <h2 className="text-[15px] font-semibold text-[#111111] leading-snug">
@@ -303,6 +340,7 @@ export function PointDetailsPanel({
           </a>
         </div>
 
+        <div className={collapsed ? 'hidden md:contents' : 'contents'}>
         {/* Colleague Assignment Selector */}
         <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#fafaf8] border border-[#e6e6e1] px-2.5 py-1.5">
           <UserCheck className="w-3.5 h-3.5 text-[#5e5f5c] shrink-0" />
@@ -344,7 +382,8 @@ export function PointDetailsPanel({
             <div className="rounded-xl bg-[#fef7d6] border border-[#f2d24b] p-2.5 flex items-center justify-between gap-2.5">
               <div className="min-w-0">
                 <div className="text-[10px] font-semibold text-[#6e5600] uppercase tracking-wide">
-                  {formatServiceMonth(activeMonth)} · У графіку
+                  {formatServiceMonth(activeMonth)} ·{' '}
+                  {statuses.find((s) => s.id === pendingInActiveMonth.customStatusId)?.name ?? 'У графіку'}
                 </div>
                 <div className="text-xs font-medium text-[#111111] truncate">
                   {pendingInActiveMonth.title}
@@ -426,9 +465,11 @@ export function PointDetailsPanel({
             Замітки ({point.comments.length})
           </button>
         </div>
+        </div>
       </div>
 
       {/* Tab Body */}
+      <div className={collapsed ? 'hidden md:contents' : 'contents'}>
       {activeTab === 'service' ? (
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3">
           <div className="flex items-center justify-between">
@@ -521,6 +562,19 @@ export function PointDetailsPanel({
                 </button>
               </div>
 
+              {evtStatus === 'planned' && (
+                <NamedListPicker
+                  token={token}
+                  list="statuses"
+                  canEdit={canEditLists}
+                  selectedIds={evtCustomStatus === null ? [] : [evtCustomStatus]}
+                  onPick={(item) =>
+                    setEvtCustomStatus((current) => (current === item.id ? null : item.id))
+                  }
+                  onRemoved={(id) => setEvtCustomStatus((current) => (current === id ? null : current))}
+                />
+              )}
+
               <textarea
                 rows={2}
                 value={evtNotes}
@@ -570,19 +624,34 @@ export function PointDetailsPanel({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 mb-1">
+                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
                           <span className="inline-block text-[11px] font-semibold text-[#111111] bg-[#f0f0ed] px-2 py-0.5 rounded-md">
                             {formatServiceMonth(evt.serviceMonth)}
                           </span>
-                          <span
-                            className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md ${
-                              isDone
-                                ? 'bg-[#ecfdf3] text-[#15803d]'
-                                : 'bg-[#fef7d6] text-[#7a6000]'
-                            }`}
-                          >
-                            {isDone ? 'Виконано' : 'Заплановано'}
-                          </span>
+                          {isDone ? (
+                            <span className="inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#ecfdf3] text-[#15803d]">
+                              Виконано
+                            </span>
+                          ) : (
+                            <select
+                              aria-label="Статус робіт"
+                              value={evt.customStatusId ?? ''}
+                              onChange={(e) =>
+                                void onSetCustomStatus(
+                                  evt.id,
+                                  e.target.value ? Number(e.target.value) : null,
+                                )
+                              }
+                              className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-[#fef7d6] text-[#7a6000] cursor-pointer focus:outline-none"
+                            >
+                              <option value="">Заплановано</option>
+                              {statuses.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
                         <div className="text-[13px] font-semibold text-[#111111] leading-snug">
                           {evt.title}
@@ -770,6 +839,7 @@ export function PointDetailsPanel({
           </form>
         </div>
       )}
+      </div>
     </aside>
   );
 }

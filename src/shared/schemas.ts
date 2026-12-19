@@ -23,6 +23,7 @@ export const createPointSchema = z.object({
     .min(UKRAINE_BOUNDS.minLng, 'Довгота поза межами карти України')
     .max(UKRAINE_BOUNDS.maxLng, 'Довгота поза межами карти України'),
   description: z.string().trim().max(1000).default(''),
+  categoryIds: z.array(z.number().int().positive()).max(50).optional(),
   assignedToEmail: z
     .string()
     .trim()
@@ -54,6 +55,7 @@ export const createEventSchema = z.object({
   status: serviceStatusSchema.optional().default('planned'),
   performedByName: z.string().trim().max(120).nullable().optional(),
   notes: z.string().trim().max(1000).optional().default(''),
+  customStatusId: z.number().int().positive().nullable().optional(),
 });
 
 export type CreateEventInput = z.infer<typeof createEventSchema>;
@@ -65,6 +67,7 @@ export const updateEventSchema = z.object({
   status: serviceStatusSchema.optional(),
   performedByName: z.string().trim().max(120).nullable().optional(),
   notes: z.string().trim().max(1000).optional(),
+  customStatusId: z.number().int().positive().nullable().optional(),
 });
 
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
@@ -98,6 +101,7 @@ export interface ServiceEventDto {
   serviceMonth: string;
   scheduledDate: string | null;
   status: ServiceStatus;
+  customStatusId: number | null;
   performedByEmail: string | null;
   performedByName: string | null;
   completedAt: string | null;
@@ -124,6 +128,7 @@ export interface ServicePointDto {
   latitude: number;
   longitude: number;
   description: string;
+  categoryIds: number[];
   assignedToEmail: string | null;
   assignedToName: string | null;
   createdByEmail: string;
@@ -158,4 +163,13 @@ export interface RealtimeMapEvent {
   pointId?: string;
   actorEmail?: string;
   timestamp: string;
+}
+
+export const addListItemSchema = z.object({
+  name: z.string().trim().min(1, 'Вкажіть назву').max(60, 'Назва задовга'),
+});
+
+export interface ListItemDto {
+  id: number;
+  name: string;
 }

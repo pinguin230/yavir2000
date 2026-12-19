@@ -17,7 +17,10 @@ import type {
   AuthorizedUserDto,
   CreatePointInput,
   ServicePointDto,
+  ListItemDto,
 } from '../../shared/schemas.js';
+import { StatusBadges, StatusChips } from './StatusChips.js';
+import { CategoryFilter, matchesCategory, type CategoryFilterValue } from './CategoryFilter.js';
 import {
   DEFAULT_UKRAINE_REGION,
   UKRAINE_REGIONS,
@@ -30,6 +33,9 @@ import {
   getCurrentYearMonth,
   getPointStateForMonth,
   type PointMonthState,
+  matchesStatus,
+  customStatusNames,
+  type StatusFilter,
 } from '../lib/months.js';
 import { searchUkraineAddress } from '../lib/geocode.js';
 
@@ -37,20 +43,24 @@ type SortField = 'title' | 'region' | 'assignee' | 'status' | 'updatedAt';
 type SortDir = 'asc' | 'desc';
 
 interface PointsTablePageProps {
+  categories: ListItemDto[];
+  categoryFilter: CategoryFilterValue;
+  onCategoryFilterChange: (value: CategoryFilterValue) => void;
   points: ServicePointDto[];
   colleagues: AuthorizedUserDto[];
   currentUserEmail: string | null;
   selectedMonth: string | 'all';
   selectedRegion: string;
   assigneeFilter: string;
-  statusFilter: 'all' | PointMonthState;
+  statusFilter: StatusFilter;
+  statuses: ListItemDto[];
   searchQuery: string;
   selectedPointId: string | null;
   routeOrderByPointId: Map<string, number>;
   onSearchChange: (q: string) => void;
   onRegionChange: (region: string) => void;
   onAssigneeFilterChange: (val: string) => void;
-  onStatusFilterChange: (val: 'all' | PointMonthState) => void;
+  onStatusFilterChange: (val: StatusFilter) => void;
   onOpenCreateModal: () => void;
   onQuickCreatePoint: (input: CreatePointInput) => Promise<void>;
   onOpenPointDrawer: (pointId: string) => void;
@@ -75,6 +85,9 @@ const STATUS_WEIGHT: Record<PointMonthState, number> = {
 };
 
 export function PointsTablePage({
+  categories,
+  categoryFilter,
+  onCategoryFilterChange,
   points,
   colleagues,
   currentUserEmail,
@@ -82,6 +95,7 @@ export function PointsTablePage({
   selectedRegion,
   assigneeFilter,
   statusFilter,
+  statuses,
   searchQuery,
   selectedPointId,
   routeOrderByPointId,
@@ -150,6 +164,7 @@ export function PointsTablePage({
   const visibleRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = points.filter((p) => {
+      if (!matchesCategory(p, categoryFilter)) return false;
       if (selectedRegion !== 'all' && p.region !== selectedRegion) return false;
       if (assigneeFilter === 'mine') {
         if (!currentUserEmail || p.assignedToEmail !== currentUserEmail) return false;
@@ -158,8 +173,7 @@ export function PointsTablePage({
       } else if (assigneeFilter !== 'all') {
         if (p.assignedToEmail !== assigneeFilter) return false;
       }
-      const st = getPointStateForMonth(p, selectedMonth);
-      if (statusFilter !== 'all' && st !== statusFilter) return false;
+      if (!matchesStatus(p, selectedMonth, statusFilter)) return false;
       if (q) {
         const hay =
           `${p.title} ${p.region} ${p.address} ${p.description} ${p.assignedToName ?? ''}`.toLowerCase();
@@ -191,6 +205,7 @@ export function PointsTablePage({
       return sortDir === 'asc' ? cmp : -cmp;
     });
   }, [
+    categoryFilter,
     points,
     selectedRegion,
     assigneeFilter,
@@ -297,6 +312,7 @@ export function PointsTablePage({
     const header = [
       'Назва об’єкта',
       'Область',
+      'Категорія',
       'Адреса',
       'Відповідальний інженер',
       `Статус ТО (${periodLabel})`,
@@ -327,9 +343,13 @@ export function PointsTablePage({
       return [
         p.title,
         p.region,
+        categories
+          .filter((c) => p.categoryIds.includes(c.id))
+          .map((c) => c.name)
+          .join(', '),
         p.address,
         p.assignedToName ?? 'Не закріплено',
-        statusLabel,
+        [statusLabel, ...customStatusNames(p, selectedMonth, statuses)].join(', '),
         doneEvt?.performedByName ?? doneEvt?.performedByEmail ?? '—',
         doneEvt?.completedAt ? formatDateTimeUk(doneEvt.completedAt) : '—',
         p.description,
@@ -629,6 +649,19 @@ export function PointsTablePage({
             </div>
           </div>
 
+          <CategoryFilter
+            categories={categories}
+            value={categoryFilter}
+            onChange={onCategoryFilterChange}
+          />
+          <StatusChips
+            statuses={statuses}
+            points={points}
+            month={selectedMonth}
+            value={statusFilter}
+            onChange={onStatusFilterChange}
+          />
+
           {/* Bulk Operations Strip when 1+ rows selected */}
           {selectedPointsList.length > 0 && (
             <div className="rounded-xl bg-[#131515] text-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
@@ -858,6 +891,7 @@ export function PointsTablePage({
                           >
                             {p.title}
                           </button>
+                          <StatusBadges point={p} month={selectedMonth} statuses={statuses} />
                           {p.description && (
                             <div className="text-[11px] text-[#666666] truncate mt-0.5">
                               {p.description}
@@ -1063,6 +1097,7 @@ export function PointsTablePage({
                       >
                         {p.title}
                       </button>
+                      <StatusBadges point={p} month={selectedMonth} statuses={statuses} />
                       <div className="text-xs text-[#666666] mt-0.5">
                         {p.region}
                         {p.address ? ` · ${p.address}` : ''}

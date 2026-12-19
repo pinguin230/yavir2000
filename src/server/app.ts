@@ -7,10 +7,13 @@ import { ZodError } from 'zod';
 import type { DrizzleDb } from './db/client.js';
 import { AccessRepository } from './repositories/access-repository.js';
 import { MapRepository, NotFoundError } from './repositories/map-repository.js';
+import { NamedListRepository } from './repositories/named-list-repository.js';
+import { equipmentItems, eventStatuses, pointCategories } from './db/schema.js';
 import type { TokenVerifier, VerifiedIdentity } from './auth/verifier.js';
 import { EventBroadcaster } from './realtime/broadcaster.js';
 import {
   addAuthorizedUserSchema,
+  addListItemSchema,
   createCommentSchema,
   createEventSchema,
   createPointSchema,
@@ -366,6 +369,37 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     broadcaster.emit('access:updated', { actorEmail: user.email });
     return reply.status(204).send();
   });
+
+  // Admin-editable lists: equipment chips and object categories
+  for (const [url, table] of [
+    ['/api/equipment', equipmentItems],
+    ['/api/categories', pointCategories],
+    ['/api/statuses', eventStatuses],
+  ] as const) {
+    const repo = new NamedListRepository(options.db, table);
+
+    app.get(url, { preHandler: requireAuthorizedUser }, async () => repo.list());
+
+    app.post(url, { preHandler: requireAdmin }, async (req, reply) => {
+      const { name } = addListItemSchema.parse(req.body);
+      const created = await repo.add(name);
+      if (!created) {
+        return reply.status(409).send({ code: 'DUPLICATE', message: 'Такий пункт уже є в списку' });
+      }
+      broadcaster.emit('point:updated', { actorEmail: req.authorizedUser!.email });
+      return reply.status(201).send(created);
+    });
+
+    app.delete(`${url}/:id`, { preHandler: requireAdmin }, async (req, reply) => {
+      const id = Number((req.params as { id: string }).id);
+      if (!Number.isInteger(id)) {
+        return reply.status(404).send({ code: 'NOT_FOUND', message: 'Пункт не знайдено' });
+      }
+      await repo.remove(id);
+      broadcaster.emit('point:updated', { actorEmail: req.authorizedUser!.email });
+      return reply.status(204).send();
+    });
+  }
 
   // Serve Vite production bundle when built
   const clientDistPath = path.resolve(process.cwd(), 'dist/client');

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Search, UserCheck, X } from 'lucide-react';
 import type {
   AuthorizedUserDto,
@@ -13,9 +13,12 @@ import {
   UKRAINE_REGION_CENTERS,
   detectNearestRegion,
 } from '../../shared/ukraine.js';
-import { searchUkraineAddress, type GeocodedPlace } from '../lib/geocode.js';
+import { reverseGeocode, searchUkraineAddress, type GeocodedPlace } from '../lib/geocode.js';
+import { NamedListPicker } from './NamedListPicker.js';
 
 interface PointFormModalProps {
+  token: string;
+  canEditLists: boolean;
   initialCoords?: { lat: number; lng: number; address?: string } | null;
   editingPoint?: ServicePointDto | null;
   colleagues: AuthorizedUserDto[];
@@ -24,18 +27,9 @@ interface PointFormModalProps {
   onSubmit: (data: CreatePointInput) => Promise<void>;
 }
 
-const EQUIPMENT_CHIPS = [
-  'ППК Yavir Hub',
-  'Комплект SICH',
-  'Ajax Fibra',
-  'Оріон NOVA',
-  'Пожежне спостерігання 24/7',
-  'Відеоспостереження',
-  'Тривожна кнопка ГШР',
-  'СКУД',
-];
-
 export function PointFormModal({
+  token,
+  canEditLists,
   initialCoords,
   editingPoint,
   colleagues,
@@ -58,16 +52,40 @@ export function PointFormModal({
   const [latitude, setLatitude] = useState(String(defaultLat));
   const [longitude, setLongitude] = useState(String(defaultLng));
   const [coordsTouchedManually, setCoordsTouchedManually] = useState(hasExplicitCoords);
-  const [showManualCoords, setShowManualCoords] = useState(hasExplicitCoords);
+  const [showManualCoords, setShowManualCoords] = useState(false);
   const [description, setDescription] = useState(editingPoint?.description ?? '');
   const [assignedEmail, setAssignedEmail] = useState<string>(
     editingPoint ? (editingPoint.assignedToEmail ?? '') : (currentUserEmail ?? ''),
   );
+  const [categoryIds, setCategoryIds] = useState<number[]>(editingPoint?.categoryIds ?? []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [geoLoading, setGeoLoading] = useState(false);
   const [geoSuggestions, setGeoSuggestions] = useState<GeocodedPlace[]>([]);
+
+  // A map click gives only coordinates: look the address up, without overwriting what was typed meanwhile.
+  const [addressLookup, setAddressLookup] = useState(false);
+  useEffect(() => {
+    if (editingPoint || !initialCoords || initialCoords.address) return;
+    let cancelled = false;
+    setAddressLookup(true);
+    reverseGeocode(initialCoords.lat, initialCoords.lng)
+      .then((place) => {
+        if (cancelled || !place) return;
+        setAddress((typed) => typed || place.address);
+        setRegion((current) => (current === detectedRegion ? place.region : current));
+      })
+      .catch(() => {
+        // the field stays empty and can be filled by hand
+      })
+      .finally(() => {
+        if (!cancelled) setAddressLookup(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editingPoint, initialCoords, detectedRegion]);
 
   function handleRegionSelect(nextRegion: string) {
     setRegion(nextRegion);
@@ -163,6 +181,7 @@ export function PointFormModal({
         latitude: latNum,
         longitude: lngNum,
         description: description.trim(),
+        categoryIds,
         assignedToEmail: assignedEmail ? assignedEmail : null,
         assignedToName: chosenColleague
           ? chosenColleague.displayName
@@ -276,8 +295,8 @@ export function PointFormModal({
                     setCoordsTouchedManually(false);
                   }
                 }}
-                placeholder="м. Львів, вул. Городоцька, 355"
-                className="flex-1 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2.5 text-base sm:text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
+                placeholder={addressLookup ? 'Визначаю адресу за картою…' : 'м. Львів, вул. Городоцька, 355'}
+                className="flex-1 min-w-0 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2.5 text-base sm:text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
               />
               <button
                 type="button"
@@ -375,21 +394,31 @@ export function PointFormModal({
           </div>
 
           <div>
+            <span className="block text-xs font-medium text-[#333432] mb-1.5">Категорії</span>
+            <NamedListPicker
+              token={token}
+              list="categories"
+              canEdit={canEditLists}
+              selectedIds={categoryIds}
+              onPick={(item) =>
+                setCategoryIds((ids) =>
+                  ids.includes(item.id) ? ids.filter((id) => id !== item.id) : [...ids, item.id],
+                )
+              }
+              onRemoved={(removed) => setCategoryIds((ids) => ids.filter((id) => id !== removed))}
+            />
+          </div>
+
+          <div>
             <label className="block text-xs font-medium text-[#333432] mb-1.5">
               Обладнання та системи безпеки
             </label>
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              {EQUIPMENT_CHIPS.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => appendEquipmentChip(chip)}
-                  className="rounded-full bg-[#f3f3f0] hover:bg-[#fdd746] text-[11px] font-medium text-[#333432] hover:text-[#111111] px-2.5 py-1.5 transition cursor-pointer touch-manipulation"
-                >
-                  + {chip}
-                </button>
-              ))}
-            </div>
+            <NamedListPicker
+              token={token}
+              list="equipment"
+              canEdit={canEditLists}
+              onPick={(item) => appendEquipmentChip(item.name)}
+            />
             <textarea
               rows={2}
               value={description}

@@ -1,6 +1,9 @@
 import {
   pgTable,
   uuid,
+  serial,
+  integer,
+  primaryKey,
   text,
   doublePrecision,
   timestamp,
@@ -13,6 +16,16 @@ export const authorizedUsers = pgTable('authorized_users', {
   displayName: text('display_name').notNull(),
   role: text('role').$type<'admin' | 'member'>().notNull().default('member'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const pointCategories = pgTable('point_categories', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull().unique(),
+});
+
+export const eventStatuses = pgTable('event_statuses', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull().unique(),
 });
 
 export const servicePoints = pgTable(
@@ -35,6 +48,19 @@ export const servicePoints = pgTable(
   (table) => [index('idx_service_points_region').on(table.region)],
 );
 
+export const pointCategoryLinks = pgTable(
+  'point_category_links',
+  {
+    pointId: uuid('point_id')
+      .notNull()
+      .references(() => servicePoints.id, { onDelete: 'cascade' }),
+    categoryId: integer('category_id')
+      .notNull()
+      .references(() => pointCategories.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.pointId, table.categoryId] })],
+);
+
 export const serviceEvents = pgTable(
   'service_events',
   {
@@ -50,6 +76,7 @@ export const serviceEvents = pgTable(
     performedByName: text('performed_by_name'),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     notes: text('notes').notNull().default(''),
+    customStatusId: integer('custom_status_id').references(() => eventStatuses.id, { onDelete: 'set null' }),
     createdByEmail: text('created_by_email').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -74,3 +101,8 @@ export const pointComments = pgTable(
   },
   (table) => [index('idx_point_comments_point_id').on(table.pointId)],
 );
+
+export const equipmentItems = pgTable('equipment_items', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull().unique(),
+});
