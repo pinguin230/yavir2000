@@ -6,6 +6,8 @@ import {
   Copy,
   LocateFixed,
   MapPinPlus,
+  Maximize2,
+  Minimize2,
   Plus,
   Search,
   X,
@@ -32,10 +34,12 @@ interface UkraineMapProps {
   routeStops: RouteNode[];
   computedRoute: ComputedRoadRoute | null;
   fitRouteSeq: number;
+  isFullscreen: boolean;
   focusTarget: { lat: number; lng: number; zoom?: number; seq: number } | null;
   onSelectPoint: (pointId: string) => void;
   onMapPickCoordinates: (lat: number, lng: number, prefillAddress?: string) => void;
   onCancelPlacing: () => void;
+  onToggleFullscreen: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -152,10 +156,12 @@ export function UkraineMap({
   routeStops,
   computedRoute,
   fitRouteSeq,
+  isFullscreen,
   focusTarget,
   onSelectPoint,
   onMapPickCoordinates,
   onCancelPlacing,
+  onToggleFullscreen,
   onNotify,
 }: UkraineMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -260,7 +266,13 @@ export function UkraineMap({
 
     mapRef.current = map;
 
+    const ro = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+    });
+    ro.observe(containerRef.current);
+
     return () => {
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
       routeLayerRef.current = null;
@@ -635,7 +647,7 @@ export function UkraineMap({
               type="button"
               onClick={resetUkraineView}
               title="Вся Україна"
-              className="h-9 px-3 rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] hover:border-[#111111] shadow-sm inline-flex items-center gap-1.5 text-xs font-medium text-[#111111] transition cursor-pointer touch-manipulation"
+              className="h-9 w-9 md:w-auto md:px-3 rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] hover:border-[#111111] shadow-sm inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#111111] transition cursor-pointer touch-manipulation"
             >
               <Compass className="w-3.5 h-3.5" />
               <span className="hidden md:inline">Україна</span>
@@ -647,7 +659,7 @@ export function UkraineMap({
                   key={key}
                   type="button"
                   onClick={() => setLayerStyle(key)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer touch-manipulation ${
+                  className={`rounded-full px-2 sm:px-2.5 py-1 text-[11px] font-medium transition cursor-pointer touch-manipulation ${
                     layerStyle === key
                       ? 'bg-[#131515] text-white'
                       : 'text-[#5e5f5c] hover:text-[#111111]'
@@ -657,6 +669,23 @@ export function UkraineMap({
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              title={isFullscreen ? 'Вийти з повноекранного режиму' : 'Повноекранний режим карти'}
+              className={`h-9 w-9 rounded-full border shadow-sm flex items-center justify-center transition cursor-pointer touch-manipulation ${
+                isFullscreen
+                  ? 'bg-[#131515] text-[#fdd746] border-[#131515]'
+                  : 'bg-white/95 backdrop-blur-md text-[#111111] border-[#dcdcd6] hover:border-[#111111]'
+              }`}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
           </div>
         )}
       </div>

@@ -8,7 +8,9 @@ import {
   LogOut,
   Map as MapIcon,
   MapPin,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Navigation,
   PanelLeftClose,
   PanelLeftOpen,
@@ -92,6 +94,55 @@ export function App() {
   const [mobileTab, setMobileTab] = useState<MobileTab>(initialPage);
   const [desktopLeftMode, setDesktopLeftMode] = useState<DesktopLeftMode>('list');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const toggleFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    const next = !isFullscreen;
+    setIsFullscreen(next);
+
+    try {
+      if (next) {
+        if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+          if (rootEl.requestFullscreen) {
+            await rootEl.requestFullscreen();
+          } else if (rootEl.webkitRequestFullscreen) {
+            await rootEl.webkitRequestFullscreen();
+          }
+        }
+      } else if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      }
+    } catch {
+      // iOS Safari fallback: immersive app-level fullscreen works regardless
+    }
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const onNativeFsChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onNativeFsChange);
+    document.addEventListener('webkitfullscreenchange', onNativeFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onNativeFsChange);
+      document.removeEventListener('webkitfullscreenchange', onNativeFsChange);
+    };
+  }, []);
 
   const navigateToPage = useCallback((page: ActivePage) => {
     const nextPath = page === 'table' ? '/table' : '/';
@@ -301,11 +352,20 @@ export function App() {
           setPickedCoords(null);
         } else if (showAccessModal) setShowAccessModal(false);
         else if (selectedPointId) setSelectedPointId(null);
+        else if (isFullscreen) setIsFullscreen(false);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePage, isPlacingPoint, showCreateModal, editingPoint, showAccessModal, selectedPointId]);
+  }, [
+    activePage,
+    isPlacingPoint,
+    showCreateModal,
+    editingPoint,
+    showAccessModal,
+    selectedPointId,
+    isFullscreen,
+  ]);
 
   const regionCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -589,7 +649,8 @@ export function App() {
 
   return (
     <div className="h-[100dvh] flex flex-col bg-[#f6f6f4] text-[#111111] overflow-hidden">
-      {/* Top Bar: Brand + Page Switcher (Карта / Таблиця) + Month Stepper + Actions */}
+      {/* Top Bar: hidden in immersive fullscreen mode */}
+      {!isFullscreen && (
       <header className="h-13 sm:h-14 border-b border-[#e3e3df] bg-white px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30">
         {/* Left: Brand & Desktop Page Switcher */}
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -746,15 +807,26 @@ export function App() {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void signOutCurrentUser()}
-          title="Вийти"
-          className="md:hidden p-1.5 rounded-full text-[#666666] hover:text-[#111111] touch-manipulation"
-        >
-          <LogOut className="w-4 h-4" />
-        </button>
+        <div className="md:hidden flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            title="Повноекранний режим"
+            className="p-1.5 rounded-full text-[#4a4b48] hover:text-[#111111] touch-manipulation"
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void signOutCurrentUser()}
+            title="Вийти"
+            className="p-1.5 rounded-full text-[#666666] hover:text-[#111111] touch-manipulation"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
       </header>
+      )}
 
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden relative">
@@ -763,6 +835,17 @@ export function App() {
             <span className="w-1.5 h-1.5 rounded-full bg-[#fdd746] shrink-0" />
             <span className="truncate">{toastMessage}</span>
           </div>
+        )}
+
+        {isFullscreen && activePage === 'table' && (
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            title="Вийти з повноекранного режиму"
+            className="fixed bottom-4 right-4 z-[1400] h-10 w-10 rounded-full bg-[#131515] text-[#fdd746] shadow-xl flex items-center justify-center cursor-pointer touch-manipulation"
+          >
+            <Minimize2 className="w-4 h-4" />
+          </button>
         )}
 
         {activePage === 'table' && mobileTab !== 'route' ? (
@@ -856,7 +939,7 @@ export function App() {
           /* ================= PAGE 1: INTERACTIVE MAP VIEW (`/`) ================= */
           <>
             {/* Desktop Left Panel: Switchable between Об'єкти & Маршрут */}
-            {sidebarOpen && (
+            {sidebarOpen && !isFullscreen && (
               <aside className="w-[360px] shrink-0 border-r border-[#e3e3df] bg-white hidden md:flex flex-col overflow-hidden z-20">
                 <div className="px-3.5 pt-3 pb-1 bg-white">
                   <div className="grid grid-cols-2 p-1 rounded-full bg-[#f2f2ef]">
@@ -1170,10 +1253,12 @@ export function App() {
                 routeStops={routeStops}
                 computedRoute={computedRoute}
                 fitRouteSeq={fitRouteSeq}
+                isFullscreen={isFullscreen}
                 focusTarget={focusTarget}
                 onSelectPoint={handleSelectPointOnMap}
                 onMapPickCoordinates={handleMapPickCoordinates}
                 onCancelPlacing={() => setIsPlacingPoint(false)}
+                onToggleFullscreen={() => void toggleFullscreen()}
                 onNotify={showToast}
               />
 
@@ -1230,6 +1315,7 @@ export function App() {
             colleagues={colleagues}
             currentUserEmail={session.email}
             routeStopNumber={routeOrderByPointId.get(selectedPoint.id) ?? null}
+            isFullscreen={isFullscreen}
             onToggleInRoute={handleTogglePointInRoute}
             onAssignColleague={async (pointId, email, displayName) => {
               await api.updatePoint(token, pointId, {
@@ -1284,7 +1370,8 @@ export function App() {
         )}
       </div>
 
-      {/* Mobile Bottom Navigation Bar: Карта | Таблиця | Маршрут | Команда */}
+      {/* Mobile Bottom Navigation Bar: hidden in immersive fullscreen mode */}
+      {!isFullscreen && (
       <nav className="md:hidden shrink-0 border-t border-[#e3e3df] bg-white pb-[env(safe-area-inset-bottom)] z-[1250]">
         <div className="h-14 grid grid-cols-4">
           <button
@@ -1361,6 +1448,7 @@ export function App() {
           </button>
         </div>
       </nav>
+      )}
 
       {/* Create / Edit Object Modal */}
       {(showCreateModal || editingPoint) && (

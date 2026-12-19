@@ -1,0 +1,9 @@
+{
+  "name": "Явір-2000 — Карта обслуговування",
+  "short_name": "Явір Карта",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f6f4",
+  "theme_color": "#ffffff",
+  "orientation": "any"
+}

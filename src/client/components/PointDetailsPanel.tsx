@@ -35,6 +35,7 @@ interface PointDetailsPanelProps {
   colleagues: AuthorizedUserDto[];
   currentUserEmail: string | null;
   routeStopNumber: number | null;
+  isFullscreen?: boolean;
   onToggleInRoute: (point: ServicePointDto) => void;
   onAssignColleague: (
     pointId: string,
@@ -67,6 +68,7 @@ export function PointDetailsPanel({
   colleagues,
   currentUserEmail,
   routeStopNumber,
+  isFullscreen,
   onToggleInRoute,
   onAssignColleague,
   onClose,
@@ -199,7 +201,11 @@ export function PointDetailsPanel({
   }
 
   return (
-    <aside className="fixed inset-x-0 bottom-14 top-auto max-h-[78dvh] rounded-t-3xl border-t md:static md:max-h-none md:rounded-none md:border-t-0 md:w-[420px] lg:w-[440px] shrink-0 md:border-l border-[#dcdcd6] bg-white flex flex-col md:h-full overflow-hidden shadow-[0_-12px_36px_rgba(17,17,17,0.16)] md:shadow-[-8px_0_28px_rgba(17,17,17,0.04)] z-[1200] md:z-20">
+    <aside
+      className={`fixed inset-x-0 ${
+        isFullscreen ? 'bottom-0 pb-[env(safe-area-inset-bottom)]' : 'bottom-14'
+      } top-auto max-h-[78dvh] rounded-t-3xl border-t md:static md:pb-0 md:max-h-none md:rounded-none md:border-t-0 md:w-[420px] lg:w-[440px] shrink-0 md:border-l border-[#dcdcd6] bg-white flex flex-col md:h-full overflow-hidden shadow-[0_-12px_36px_rgba(17,17,17,0.16)] md:shadow-[-8px_0_28px_rgba(17,17,17,0.04)] z-[1200] md:z-20`}
+    >
       {/* Mobile Bottom-Sheet Handle */}
       <div
         onClick={onClose}
