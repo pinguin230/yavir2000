@@ -19,6 +19,7 @@ import type {
   ServicePointDto,
 } from '../../shared/schemas.js';
 import {
+  DEFAULT_UKRAINE_REGION,
   UKRAINE_REGIONS,
   UKRAINE_REGION_CENTERS,
 } from '../../shared/ukraine.js';
@@ -109,7 +110,7 @@ export function PointsTablePage({
   const [showQuickRow, setShowQuickRow] = useState(false);
   const [qTitle, setQTitle] = useState('');
   const [qRegion, setQRegion] = useState(
-    selectedRegion !== 'all' ? selectedRegion : 'Полтавська',
+    selectedRegion !== 'all' ? selectedRegion : DEFAULT_UKRAINE_REGION,
   );
   const [qAddress, setQAddress] = useState('');
   const [qAssignee, setQAssignee] = useState(currentUserEmail ?? '');

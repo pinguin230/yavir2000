@@ -11,6 +11,12 @@ export const UKRAINE_CENTER = {
   zoom: 6,
 } as const;
 
+export const DEFAULT_UKRAINE_REGION = 'Львівська' as const;
+export const DEFAULT_REGION_COORDS = {
+  lat: 49.8397,
+  lng: 24.0297,
+} as const;
+
 export interface RegionCenter {
   name: string;
   lat: number;
@@ -18,6 +24,7 @@ export interface RegionCenter {
 }
 
 export const UKRAINE_REGION_CENTERS: readonly RegionCenter[] = [
+  { name: 'Львівська', lat: 49.8397, lng: 24.0297 },
   { name: 'м. Київ', lat: 50.4501, lng: 30.5234 },
   { name: 'Київська', lat: 50.25, lng: 30.35 },
   { name: 'Вінницька', lat: 49.2331, lng: 28.4682 },
@@ -30,7 +37,6 @@ export const UKRAINE_REGION_CENTERS: readonly RegionCenter[] = [
   { name: 'Івано-Франківська', lat: 48.9226, lng: 24.7111 },
   { name: 'Кіровоградська', lat: 48.5079, lng: 32.2623 },
   { name: 'Луганська', lat: 48.574, lng: 39.3078 },
-  { name: 'Львівська', lat: 49.8397, lng: 24.0297 },
   { name: 'Миколаївська', lat: 46.975, lng: 31.9946 },
   { name: 'Одеська', lat: 46.4825, lng: 30.7233 },
   { name: 'Полтавська', lat: 49.5883, lng: 34.5514 },
@@ -56,7 +62,7 @@ export function detectNearestRegion(lat: number, lng: number): string {
     return 'м. Київ';
   }
 
-  let bestName = 'Київська';
+  let bestName: string = DEFAULT_UKRAINE_REGION;
   let bestDist = Number.POSITIVE_INFINITY;
 
   for (const r of UKRAINE_REGION_CENTERS) {

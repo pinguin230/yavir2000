@@ -6,6 +6,8 @@ import type {
   ServicePointDto,
 } from '../../shared/schemas.js';
 import {
+  DEFAULT_REGION_COORDS,
+  DEFAULT_UKRAINE_REGION,
   UKRAINE_BOUNDS,
   UKRAINE_REGIONS,
   UKRAINE_REGION_CENTERS,
@@ -42,11 +44,11 @@ export function PointFormModal({
   onSubmit,
 }: PointFormModalProps) {
   const hasExplicitCoords = Boolean(editingPoint || initialCoords);
-  const defaultLat = editingPoint?.latitude ?? initialCoords?.lat ?? 49.5895;
-  const defaultLng = editingPoint?.longitude ?? initialCoords?.lng ?? 34.5512;
+  const defaultLat = editingPoint?.latitude ?? initialCoords?.lat ?? DEFAULT_REGION_COORDS.lat;
+  const defaultLng = editingPoint?.longitude ?? initialCoords?.lng ?? DEFAULT_REGION_COORDS.lng;
   const detectedRegion =
     editingPoint?.region ??
-    (initialCoords ? detectNearestRegion(defaultLat, defaultLng) : 'Полтавська');
+    (initialCoords ? detectNearestRegion(defaultLat, defaultLng) : DEFAULT_UKRAINE_REGION);
 
   const [title, setTitle] = useState(editingPoint?.title ?? '');
   const [region, setRegion] = useState(detectedRegion);
@@ -216,7 +218,7 @@ export function PointFormModal({
               minLength={2}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Напр.: Склад «Полтава-Південь» — №218"
+              placeholder="Напр.: Склад «Львів-Захід» — №218"
               className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2.5 text-base sm:text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
             />
           </div>
@@ -274,7 +276,7 @@ export function PointFormModal({
                     setCoordsTouchedManually(false);
                   }
                 }}
-                placeholder="м. Полтава, вул. Соборності, 46"
+                placeholder="м. Львів, вул. Городоцька, 355"
                 className="flex-1 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2.5 text-base sm:text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
               />
               <button
