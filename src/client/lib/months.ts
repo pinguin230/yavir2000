@@ -19,6 +19,13 @@ export function getCurrentYearMonth(): string {
   return new Date().toISOString().slice(0, 7);
 }
 
+export function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return getCurrentYearMonth();
+  const d = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return d.toISOString().slice(0, 7);
+}
+
 export function formatServiceMonth(ym: string): string {
   const [year, monthStr] = ym.split('-');
   const monthIdx = Number(monthStr) - 1;
@@ -32,8 +39,8 @@ export function buildRecentMonthsOptions(centerYm?: string): string[] {
   const base = centerYm && /^\d{4}-\d{2}$/.test(centerYm) ? centerYm : getCurrentYearMonth();
   const [y, m] = base.split('-').map(Number);
   const options: string[] = [];
-  for (let offset = -6; offset <= 4; offset++) {
-    const d = new Date(Date.UTC(y!, (m! - 1) + offset, 1));
+  for (let offset = -6; offset <= 5; offset++) {
+    const d = new Date(Date.UTC(y!, m! - 1 + offset, 1));
     options.push(d.toISOString().slice(0, 7));
   }
   return options;

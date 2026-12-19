@@ -1,32 +1,107 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
+:root {
+  --yavir-bg: #f6f6f4;
+  --yavir-surface: #ffffff;
+  --yavir-surface-muted: #f0f0ed;
+  --yavir-border: #e3e3df;
+  --yavir-border-strong: #cfcfc9;
+  --yavir-ink: #111111;
+  --yavir-ink-secondary: #4a4b48;
+  --yavir-ink-muted: #767773;
+  --yavir-yellow: #fdd746;
+  --yavir-yellow-deep: #c9a200;
+  --yavir-yellow-soft: #fef7d6;
+  --yavir-dark: #131515;
+  --yavir-green: #15803d;
+  --yavir-green-bg: #ecfdf3;
+  --yavir-amber: #b45309;
+  --yavir-amber-bg: #fffbeb;
+  --yavir-red: #b42318;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
+  background-color: var(--yavir-bg);
+  color: var(--yavir-ink);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d4d4cf;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a8a2;
+}
+
+/* Leaflet map refinements */
 .leaflet-container {
   width: 100%;
   height: 100%;
-  background: #0f172a;
-  font-family: inherit;
+  background: #eaeae6;
+  font-family: 'Inter', sans-serif;
 }
 
-.security-marker-icon {
+.yavir-pin-wrapper {
   background: transparent;
   border: none;
 }
 
-.leaflet-popup-content-wrapper {
-  background: #0f172a;
-  color: #f1f5f9;
-  border: 1px solid #334155;
-  border-radius: 0.75rem;
+.yavir-pin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s cubic-bezier(0.215, 0.61, 0.355, 1);
 }
 
-.leaflet-popup-tip {
-  background: #0f172a;
+.yavir-pin:hover {
+  transform: translateY(-2px) scale(1.06);
+}
+
+.yavir-tooltip.leaflet-tooltip {
+  background: #131515;
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 6px 10px;
+  box-shadow: 0 8px 24px rgba(17, 17, 17, 0.18);
+  font-family: 'Inter', sans-serif;
+}
+
+.yavir-tooltip.leaflet-tooltip-top:before {
+  border-top-color: #131515;
+}
+
+.leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.78) !important;
+  color: #666 !important;
+  font-size: 10px !important;
+  backdrop-filter: blur(4px);
+  border-top-left-radius: 6px;
+  padding: 2px 6px !important;
 }

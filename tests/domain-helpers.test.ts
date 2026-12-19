@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { detectNearestRegion } from '../src/shared/ukraine.js';
-import { formatServiceMonth, getPointStateForMonth } from '../src/client/lib/months.js';
+import {
+  formatServiceMonth,
+  getPointStateForMonth,
+  shiftYearMonth,
+} from '../src/client/lib/months.js';
 import { createDatabase } from '../src/server/db/client.js';
 import { seedDemoDataIfEmpty } from '../src/server/db/seed.js';
 import { MapRepository } from '../src/server/repositories/map-repository.js';
@@ -16,6 +20,8 @@ describe('Ukraine Region Detection, Monthly State & Demo Seed', () => {
   it('formats YYYY-MM in Ukrainian and computes point monthly status accurately', () => {
     expect(formatServiceMonth('2026-12')).toBe('Грудень 2026');
     expect(formatServiceMonth('2026-01')).toBe('Січень 2026');
+    expect(shiftYearMonth('2026-12', 1)).toBe('2027-01');
+    expect(shiftYearMonth('2026-01', -1)).toBe('2025-12');
 
     const samplePoint: ServicePointDto = {
       id: '11111111-1111-1111-1111-111111111111',

@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Shield,
-  Plus,
-  Users,
-  LogOut,
-  Search,
-  Radio,
-  CheckCircle2,
-  Clock,
-  MapPin,
+  Check,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
+  LogOut,
+  MapPin,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Users,
+  X,
 } from 'lucide-react';
 import type {
   AuthSessionDto,
@@ -32,10 +35,11 @@ import {
   subscribeToAuthToken,
 } from './lib/firebase.js';
 import {
-  buildRecentMonthsOptions,
+  formatDateUk,
   formatServiceMonth,
   getCurrentYearMonth,
   getPointStateForMonth,
+  shiftYearMonth,
   type PointMonthState,
 } from './lib/months.js';
 import { LoginScreen } from './components/LoginScreen.js';
@@ -52,16 +56,22 @@ export function App() {
   const [points, setPoints] = useState<ServicePointDto[]>([]);
   const [liveConnected, setLiveConnected] = useState(false);
 
-  // Filters & Selection
+  // Workspace layout & filters
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedMonth, setSelectedMonth] = useState<string | 'all'>(getCurrentYearMonth());
   const [selectedRegion, setSelectedRegion] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | PointMonthState>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Modals & Map Placement Mode
+  // Modals & placement
   const [isPlacingPoint, setIsPlacingPoint] = useState(false);
-  const [pickedCoords, setPickedCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [pickedCoords, setPickedCoords] = useState<{
+    lat: number;
+    lng: number;
+    address?: string;
+  } | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingPoint, setEditingPoint] = useState<ServicePointDto | null>(null);
   const [showAccessModal, setShowAccessModal] = useState(false);
@@ -77,10 +87,9 @@ export function App() {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3500);
+    }, 3200);
   }, []);
 
-  // Complete Firebase Email Magic Link if opened from email, then subscribe to token
   useEffect(() => {
     void completeFirebaseMagicLinkIfPresent().catch(() => {});
     const unsub = subscribeToAuthToken((nextToken) => {
@@ -99,7 +108,6 @@ export function App() {
     setPoints(list);
   }, []);
 
-  // Verify access & load initial map data
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -113,9 +121,7 @@ export function App() {
           await loadPoints(activeToken);
         }
       } catch {
-        if (!cancelled) {
-          setSession(null);
-        }
+        if (!cancelled) setSession(null);
       }
     }
 
@@ -125,10 +131,8 @@ export function App() {
     };
   }, [token, loadPoints]);
 
-  // Connect live SSE stream so all users see changes of each other immediately
   useEffect(() => {
     if (!token || !session?.hasAccess) return;
-
     const disconnect = connectRealtimeStream(token, {
       onConnectionChange: (connected) => setLiveConnected(connected),
       onEvent: (evt) => {
@@ -137,49 +141,81 @@ export function App() {
         }
       },
     });
-
     return () => {
       setLiveConnected(false);
       disconnect();
     };
   }, [token, session?.hasAccess, loadPoints]);
 
-  const monthOptions = useMemo(() => {
-    const set = new Set<string>(buildRecentMonthsOptions());
-    for (const p of points) {
-      for (const e of p.events) {
-        set.add(e.serviceMonth);
+  // Global keyboard shortcuts: `/` focuses search, `Escape` cancels placement/modals/drawer
+  useEffect(() => {
+    function onKeyDown(e: globalThis.KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+
+      if (e.key === '/' && !isTyping) {
+        e.preventDefault();
+        setSidebarOpen(true);
+        setTimeout(() => searchInputRef.current?.focus(), 20);
+      } else if (e.key === 'Escape') {
+        if (isPlacingPoint) setIsPlacingPoint(false);
+        else if (showCreateModal || editingPoint) {
+          setShowCreateModal(false);
+          setEditingPoint(null);
+          setPickedCoords(null);
+        } else if (showAccessModal) setShowAccessModal(false);
+        else if (selectedPointId) setSelectedPointId(null);
       }
     }
-    return Array.from(set).sort().reverse();
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPlacingPoint, showCreateModal, editingPoint, showAccessModal, selectedPointId]);
+
+  const regionCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of points) {
+      counts.set(p.region, (counts.get(p.region) ?? 0) + 1);
+    }
+    return counts;
   }, [points]);
 
-  const filteredPoints = useMemo(() => {
+  // Stats scoped to region + search so filter tabs show exact live numbers
+  const regionAndSearchPoints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return points.filter((p) => {
       if (selectedRegion !== 'all' && p.region !== selectedRegion) return false;
-      const state = getPointStateForMonth(p, selectedMonth);
-      if (statusFilter !== 'all' && state !== statusFilter) return false;
       if (q) {
         const hay = `${p.title} ${p.region} ${p.address} ${p.description}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [points, selectedRegion, selectedMonth, statusFilter, searchQuery]);
+  }, [points, selectedRegion, searchQuery]);
 
   const monthStats = useMemo(() => {
     let completed = 0;
     let planned = 0;
     let none = 0;
-    for (const p of points) {
+    for (const p of regionAndSearchPoints) {
       const s = getPointStateForMonth(p, selectedMonth);
       if (s === 'completed') completed++;
       else if (s === 'planned') planned++;
       else none++;
     }
-    return { total: points.length, completed, planned, none };
-  }, [points, selectedMonth]);
+    const total = regionAndSearchPoints.length;
+    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    return { total, completed, planned, none, pct };
+  }, [regionAndSearchPoints, selectedMonth]);
+
+  const filteredPoints = useMemo(() => {
+    if (statusFilter === 'all') return regionAndSearchPoints;
+    return regionAndSearchPoints.filter(
+      (p) => getPointStateForMonth(p, selectedMonth) === statusFilter,
+    );
+  }, [regionAndSearchPoints, statusFilter, selectedMonth]);
 
   const selectedPoint = useMemo(
     () => points.find((p) => p.id === selectedPointId) ?? null,
@@ -194,7 +230,7 @@ export function App() {
         setFocusTarget((prev) => ({
           lat: found.latitude,
           lng: found.longitude,
-          zoom: 12,
+          zoom: 13,
           seq: (prev?.seq ?? 0) + 1,
         }));
       }
@@ -225,27 +261,49 @@ export function App() {
   };
 
   const handleMapPickCoordinates = useCallback(
-    (lat: number, lng: number) => {
+    (lat: number, lng: number, prefillAddress?: string) => {
       if (
         lat < UKRAINE_BOUNDS.minLat ||
         lat > UKRAINE_BOUNDS.maxLat ||
         lng < UKRAINE_BOUNDS.minLng ||
         lng > UKRAINE_BOUNDS.maxLng
       ) {
-        showToast('Оберіть точку в межах території України');
+        showToast('Оберіть координати в межах території України');
         return;
       }
-      setPickedCoords({ lat, lng });
+      setPickedCoords({ lat, lng, address: prefillAddress });
       setIsPlacingPoint(false);
       setShowCreateModal(true);
     },
     [showToast],
   );
 
+  async function handleInlineQuickComplete(e: React.MouseEvent, point: ServicePointDto) {
+    e.stopPropagation();
+    if (!token) return;
+    const activeYm = selectedMonth === 'all' ? getCurrentYearMonth() : selectedMonth;
+    const plannedEvt = point.events.find(
+      (ev) => ev.serviceMonth === activeYm && ev.status === 'planned',
+    );
+    if (plannedEvt) {
+      await api.updateEvent(token, plannedEvt.id, { status: 'completed' });
+    } else {
+      await api.createEvent(token, point.id, {
+        title: `Планове ТО (${formatServiceMonth(activeYm)})`,
+        serviceMonth: activeYm,
+        scheduledDate: new Date().toISOString().slice(0, 10),
+        status: 'completed',
+        notes: '',
+      });
+    }
+    await loadPoints(token);
+    showToast(`ТО виконано: ${point.title}`);
+  }
+
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-sm text-slate-400">
-        Завантаження карти компанії...
+      <div className="min-h-screen bg-[#f6f6f4] flex items-center justify-center text-sm text-[#666666]">
+        Завантаження робочого простору «Явір-2000»...
       </div>
     );
   }
@@ -258,273 +316,353 @@ export function App() {
     return <AccessDeniedScreen email={session.email} />;
   }
 
+  const currentYm = getCurrentYearMonth();
+
   return (
-    <div className="h-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
-      {/* Top Bar */}
-      <header className="border-b border-slate-800 bg-slate-900/95 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+    <div className="h-screen flex flex-col bg-[#f6f6f4] text-[#111111] overflow-hidden">
+      {/* Yavir-2000 Top Command Bar */}
+      <header className="h-14 border-b border-[#e3e3df] bg-white px-4 flex items-center justify-between gap-3 shrink-0 z-30">
+        {/* Left: Brand & Sidebar Toggle */}
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-            <Shield className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold text-white">
-                Карта об’єктів охоронного підприємства
-              </h1>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title={sidebarOpen ? 'Сховати реєстр об’єктів' : 'Показати реєстр об’єктів'}
+            className="p-1.5 rounded-lg text-[#5e5f5c] hover:text-[#111111] hover:bg-[#f2f2ef] transition cursor-pointer hidden sm:inline-flex"
+          >
+            {sidebarOpen ? (
+              <PanelLeftClose className="w-4 h-4" />
+            ) : (
+              <PanelLeftOpen className="w-4 h-4" />
+            )}
+          </button>
+
+          <div className="flex items-center gap-3">
+            <img
+              src="/brand/yavir-logo-dark.png"
+              alt="YAVIR-2000"
+              className="h-5 w-auto object-contain"
+            />
+            <div className="hidden md:block h-4 w-[1px] bg-[#dcdcd6]" />
+            <div className="hidden md:flex items-center gap-2">
+              <span className="text-xs font-medium text-[#4a4b48]">
+                Карта обслуговування об’єктів
+              </span>
               <span
-                className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ${
+                title={
                   liveConnected
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-slate-700 bg-slate-800 text-slate-400'
-                }`}
+                    ? 'Зміни синхронізуються між усіма співробітниками наживо'
+                    : 'Перепідключення до каналу синхронізації...'
+                }
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#f4f4f1] px-2 py-0.5 text-[11px] text-[#5e5f5c]"
               >
-                <Radio className="w-3 h-3" />
-                {liveConnected ? 'Наживо' : 'Підключення...'}
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    liveConnected ? 'bg-[#15803d]' : 'bg-[#b45309]'
+                  }`}
+                />
+                {liveConnected ? 'Наживо' : 'З’єднання'}
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">
-              {session.displayName} ({session.email})
-            </p>
           </div>
         </div>
 
-        {/* Summary Pills & Actions */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="hidden md:flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs">
-            <span className="text-slate-400">
-              {selectedMonth === 'all' ? 'Усі місяці:' : `${formatServiceMonth(selectedMonth)}:`}
-            </span>
-            <span className="inline-flex items-center gap-1 text-emerald-400 font-medium ml-1">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {monthStats.completed} виконано
-            </span>
-            <span className="text-slate-700">•</span>
-            <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
-              <Clock className="w-3.5 h-3.5" />
-              {monthStats.planned} план
-            </span>
-            <span className="text-slate-700">•</span>
-            <span className="text-slate-400">всього {monthStats.total}</span>
+        {/* Center: Tactile Month Stepper & Completion Meter */}
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center rounded-full bg-[#f4f4f1] border border-[#e3e3df] p-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedMonth((prev) =>
+                  shiftYearMonth(prev === 'all' ? currentYm : prev, -1),
+                )
+              }
+              title="Попередній місяць"
+              className="h-7 w-7 rounded-full hover:bg-white text-[#4a4b48] hover:text-[#111111] flex items-center justify-center transition cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedMonth(currentYm)}
+              title="Повернутися до поточного місяця"
+              className="px-3 text-xs font-semibold text-[#111111] min-w-[118px] text-center cursor-pointer"
+            >
+              {selectedMonth === 'all' ? 'Усі періоди' : formatServiceMonth(selectedMonth)}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedMonth((prev) =>
+                  shiftYearMonth(prev === 'all' ? currentYm : prev, 1),
+                )
+              }
+              title="Наступний місяць"
+              className="h-7 w-7 rounded-full hover:bg-white text-[#4a4b48] hover:text-[#111111] flex items-center justify-center transition cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
 
           <button
             type="button"
-            onClick={() => setIsPlacingPoint((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition cursor-pointer ${
-              isPlacingPoint
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+            onClick={() => setSelectedMonth((prev) => (prev === 'all' ? currentYm : 'all'))}
+            className={`hidden lg:inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium border transition cursor-pointer ${
+              selectedMonth === 'all'
+                ? 'bg-[#131515] text-white border-[#131515]'
+                : 'bg-white text-[#5e5f5c] border-[#e3e3df] hover:border-[#111111] hover:text-[#111111]'
             }`}
           >
-            {isPlacingPoint ? <Crosshair className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            {isPlacingPoint ? 'Клікніть на карту...' : 'Додати точку на карті'}
+            Весь журнал
+          </button>
+
+          {/* Progress pill */}
+          <div className="hidden xl:flex items-center gap-2.5 rounded-full bg-[#f8f8f6] border border-[#e3e3df] px-3 py-1">
+            <span className="text-[11px] font-medium text-[#4a4b48] font-mono-num">
+              {monthStats.completed}/{monthStats.total} ТО
+            </span>
+            <div className="w-16 h-1.5 rounded-full bg-[#e3e3df] overflow-hidden">
+              <div
+                style={{ width: `${monthStats.pct}%` }}
+                className="h-full bg-[#15803d] transition-all duration-300"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Primary Yavir Actions & Account */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsPlacingPoint((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              isPlacingPoint
+                ? 'bg-[#131515] text-[#fdd746]'
+                : 'bg-[#fdd746] hover:bg-[#f4ca25] text-[#111111]'
+            }`}
+          >
+            {isPlacingPoint ? <Crosshair className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            <span>{isPlacingPoint ? 'Оберіть місце...' : 'Новий об’єкт'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowAccessModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 hover:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition cursor-pointer"
+            title="Керування доступом співробітників"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-[#f4f4f1] border border-[#dcdcd6] px-3 py-1.5 text-xs font-medium text-[#111111] transition cursor-pointer"
           >
-            <Users className="w-4 h-4 text-emerald-400" />
-            Доступ
+            <Users className="w-3.5 h-3.5 text-[#4a4b48]" />
+            <span className="hidden sm:inline">Доступ</span>
           </button>
+
+          <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-[#e3e3df]">
+            <div className="text-right">
+              <div className="text-xs font-medium text-[#111111] leading-tight max-w-[150px] truncate">
+                {session.displayName}
+              </div>
+              <div className="text-[10px] text-[#767773] leading-tight max-w-[150px] truncate">
+                {session.email}
+              </div>
+            </div>
+          </div>
 
           <button
             type="button"
             onClick={() => void signOutCurrentUser()}
-            title="Вийти з облікового запису"
-            className="p-2 rounded-xl border border-slate-800 hover:bg-slate-800 text-slate-400 hover:text-white transition cursor-pointer"
+            title="Вийти з акаунта"
+            className="p-1.5 rounded-full hover:bg-[#f2f2ef] text-[#666666] hover:text-[#111111] transition cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>
         </div>
       </header>
 
-      {/* Main Workspace */}
+      {/* Main Split Workspace */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Left Sidebar: Filters & Object List */}
-        <aside className="w-80 shrink-0 border-r border-slate-800 bg-slate-900/90 hidden sm:flex flex-col overflow-hidden">
-          <div className="p-3 border-b border-slate-800 space-y-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Пошук об’єкта або адреси..."
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] font-medium text-slate-400 mb-1">
-                  Місяць обслуговування
-                </label>
-                <select
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="all">Усі місяці</option>
-                  {monthOptions.map((ym) => (
-                    <option key={ym} value={ym}>
-                      {formatServiceMonth(ym)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-medium text-slate-400 mb-1">
-                  Область України
-                </label>
-                <select
-                  value={selectedRegion}
-                  onChange={(e) => handleRegionChange(e.target.value)}
-                  className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="all">Вся Україна</option>
-                  {UKRAINE_REGIONS.map((reg) => (
-                    <option key={reg} value={reg}>
-                      {reg}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex gap-1 p-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px]">
-              {(
-                [
-                  { id: 'all', label: 'Усі' },
-                  { id: 'completed', label: 'Виконані' },
-                  { id: 'planned', label: 'У плані' },
-                  { id: 'none', label: 'Без ТО' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`flex-1 py-1 rounded-md font-medium transition cursor-pointer ${
-                    statusFilter === tab.id
-                      ? 'bg-slate-800 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Object List */}
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-            {filteredPoints.length === 0 ? (
-              <div className="text-xs text-slate-500 text-center py-8 px-4">
-                За обраними фільтрами об’єктів не знайдено.
-              </div>
-            ) : (
-              filteredPoints.map((p) => {
-                const state = getPointStateForMonth(p, selectedMonth);
-                const isSelected = p.id === selectedPointId;
-                const monthEvents =
-                  selectedMonth === 'all'
-                    ? p.events
-                    : p.events.filter((e) => e.serviceMonth === selectedMonth);
-                const latestDone = monthEvents.find((e) => e.status === 'completed');
-
-                return (
+        {/* Left Collapsible Object Registry */}
+        {sidebarOpen && (
+          <aside className="w-[340px] shrink-0 border-r border-[#e3e3df] bg-white hidden sm:flex flex-col overflow-hidden z-20">
+            {/* Search & Region Filter */}
+            <div className="p-3.5 border-b border-[#ecece8] space-y-2.5">
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-[#8a8b87] absolute left-3 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Пошук об’єкта, адреси, ППК..."
+                  className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] pl-8 pr-10 py-2 text-xs text-[#111111] placeholder:text-[#8a8b87] focus:outline-none transition"
+                />
+                {searchQuery ? (
                   <button
-                    key={p.id}
                     type="button"
-                    onClick={() => handleSelectPoint(p.id)}
-                    className={`w-full text-left rounded-xl border p-3 transition cursor-pointer ${
-                      isSelected
-                        ? 'border-emerald-500 bg-emerald-500/10'
-                        : 'border-slate-800/90 bg-slate-950/60 hover:border-slate-700'
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 text-[#8a8b87] hover:text-[#111111] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <kbd className="absolute right-2.5 rounded border border-[#dcdcd6] bg-white px-1.5 py-0.2 text-[10px] text-[#8a8b87] font-mono-num pointer-events-none">
+                    /
+                  </kbd>
+                )}
+              </div>
+
+              <select
+                value={selectedRegion}
+                onChange={(e) => handleRegionChange(e.target.value)}
+                className="w-full rounded-xl bg-[#f6f6f4] hover:bg-[#efefe9] border border-transparent focus:bg-white focus:border-[#111111] px-3 py-1.5 text-xs font-medium text-[#111111] focus:outline-none transition cursor-pointer"
+              >
+                <option value="all">Усі області України ({points.length})</option>
+                {UKRAINE_REGIONS.map((reg) => {
+                  const cnt = regionCounts.get(reg) ?? 0;
+                  return (
+                    <option key={reg} value={reg}>
+                      {reg} {cnt > 0 ? `(${cnt})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+
+              {/* Status Filter Tabs with Live Counts */}
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#f4f4f1] text-[11px]">
+                {(
+                  [
+                    { id: 'all', label: 'Усі', count: monthStats.total },
+                    { id: 'planned', label: 'План', count: monthStats.planned },
+                    { id: 'completed', label: 'Готово', count: monthStats.completed },
+                    { id: 'none', label: 'Без ТО', count: monthStats.none },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`rounded-lg py-1 px-1 font-medium transition flex items-center justify-center gap-1 cursor-pointer ${
+                      statusFilter === tab.id
+                        ? 'bg-white text-[#111111] shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                        : 'text-[#666666] hover:text-[#111111]'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2 mb-1">
-                      <span className="text-xs font-semibold text-white leading-snug">
-                        {p.title}
-                      </span>
-                      <span
-                        className={`shrink-0 h-2.5 w-2.5 rounded-full mt-1 ${
-                          state === 'completed'
-                            ? 'bg-emerald-400'
-                            : state === 'planned'
-                              ? 'bg-amber-400'
-                              : 'bg-sky-400'
-                        }`}
-                      />
-                    </div>
-                    <div className="flex items-center gap-1 text-[11px] text-slate-400 mb-1.5">
-                      <MapPin className="w-3 h-3 text-slate-500 shrink-0" />
-                      <span className="truncate">
-                        {p.region}
-                        {p.address ? ` • ${p.address}` : ''}
-                      </span>
-                    </div>
-                    <div className="text-[11px]">
-                      {state === 'completed' && latestDone ? (
-                        <span className="text-emerald-300">
-                          ✓ ТО виконано ({latestDone.performedByName ?? latestDone.performedByEmail})
-                        </span>
-                      ) : state === 'planned' ? (
-                        <span className="text-amber-300">
-                          ⏳ Заплановано ТО ({monthEvents.length})
-                        </span>
-                      ) : (
-                        <span className="text-slate-500">
-                          Немає записів за обраний період • Коментарів: {p.comments.length}
-                        </span>
-                      )}
-                    </div>
+                    <span>{tab.label}</span>
+                    <span className="text-[10px] text-[#8a8b87] font-mono-num">{tab.count}</span>
                   </button>
-                );
-              })
-            )}
-          </div>
-        </aside>
+                ))}
+              </div>
+            </div>
 
-        {/* Center Map */}
+            {/* Scannable Object Registry */}
+            <div className="flex-1 overflow-y-auto divide-y divide-[#f0f0ec]">
+              {filteredPoints.length === 0 ? (
+                <div className="py-12 px-6 text-center">
+                  <p className="text-xs font-medium text-[#4a4b48] mb-1">
+                    Об’єктів за фільтром немає
+                  </p>
+                  <p className="text-[11px] text-[#8a8b87]">
+                    Змініть місяць або область, або додайте нову точку кліком по карті.
+                  </p>
+                </div>
+              ) : (
+                filteredPoints.map((p) => {
+                  const state = getPointStateForMonth(p, selectedMonth);
+                  const isSelected = p.id === selectedPointId;
+                  const monthEvents =
+                    selectedMonth === 'all'
+                      ? p.events
+                      : p.events.filter((e) => e.serviceMonth === selectedMonth);
+                  const doneEvt = monthEvents.find((e) => e.status === 'completed');
+                  const plannedEvt = monthEvents.find((e) => e.status === 'planned');
+
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => handleSelectPoint(p.id)}
+                      className={`group relative px-4 py-3 transition cursor-pointer ${
+                        isSelected ? 'bg-[#faf9f2]' : 'hover:bg-[#f9f9f7]'
+                      }`}
+                    >
+                      {isSelected && (
+                        <span className="absolute left-0 top-0 bottom-0 w-1 bg-[#fdd746]" />
+                      )}
+
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-[13px] font-semibold text-[#111111] leading-snug">
+                          {p.title}
+                        </div>
+                        <span
+                          className={`shrink-0 mt-1 w-2.5 h-2.5 rounded-full ${
+                            state === 'completed'
+                              ? 'bg-[#15803d]'
+                              : state === 'planned'
+                                ? 'bg-[#fdd746] border border-[#111111]'
+                                : 'bg-[#262726]'
+                          }`}
+                        />
+                      </div>
+
+                      <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#666666]">
+                        <MapPin className="w-3 h-3 text-[#999994] shrink-0" />
+                        <span className="truncate">
+                          {p.region}
+                          {p.address ? ` · ${p.address}` : ''}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0 text-[11px]">
+                          {state === 'completed' && doneEvt ? (
+                            <span className="text-[#15803d] font-medium truncate block">
+                              ✓ {doneEvt.performedByName ?? doneEvt.performedByEmail}
+                            </span>
+                          ) : state === 'planned' && plannedEvt ? (
+                            <span className="text-[#8a6d00] font-medium truncate block">
+                              План: {formatDateUk(plannedEvt.scheduledDate)}
+                            </span>
+                          ) : (
+                            <span className="text-[#8a8b87]">Без записів за місяць</span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {p.comments.length > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#767773] font-mono-num">
+                              <MessageSquare className="w-3 h-3" />
+                              {p.comments.length}
+                            </span>
+                          )}
+
+                          {state !== 'completed' && (
+                            <button
+                              type="button"
+                              onClick={(e) => void handleInlineQuickComplete(e, p)}
+                              title="Відмітити ТО виконаним в 1 клік"
+                              className="opacity-0 group-hover:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full bg-[#131515] hover:bg-black text-white px-2 py-0.5 text-[10px] font-medium transition cursor-pointer"
+                            >
+                              <Check className="w-2.5 h-2.5 text-[#fdd746]" />
+                              ТО
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* Center Map Canvas */}
         <main className="flex-1 relative">
-          {isPlacingPoint && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] rounded-xl bg-amber-500 text-slate-950 px-4 py-2 text-xs font-semibold shadow-xl flex items-center gap-3">
-              <span>Клікніть у потрібну точку на карті України, щоб додати об’єкт</span>
-              <button
-                type="button"
-                onClick={() => setIsPlacingPoint(false)}
-                className="underline font-bold cursor-pointer"
-              >
-                Скасувати
-              </button>
-            </div>
-          )}
-
           {toastMessage && (
-            <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-[1000] rounded-xl border border-slate-700 bg-slate-900/95 text-white px-4 py-2 text-xs shadow-xl">
-              {toastMessage}
+            <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-[1100] rounded-full bg-[#131515] text-white px-4 py-2 text-xs font-medium shadow-xl flex items-center gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#fdd746]" />
+              <span>{toastMessage}</span>
             </div>
           )}
-
-          {/* Legend */}
-          <div className="absolute bottom-4 left-4 z-[900] rounded-xl border border-slate-800 bg-slate-900/90 backdrop-blur-xs px-3 py-2 text-[11px] text-slate-300 space-y-1 pointer-events-none">
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 inline-block" />
-              <span>Обслуговано в обраному місяці</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-400 inline-block" />
-              <span>Заплановано обслуговування</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-sky-400 inline-block" />
-              <span>Без робіт за обраний місяць</span>
-            </div>
-          </div>
 
           <UkraineMap
             points={filteredPoints}
@@ -534,10 +672,12 @@ export function App() {
             focusTarget={focusTarget}
             onSelectPoint={handleSelectPoint}
             onMapPickCoordinates={handleMapPickCoordinates}
+            onCancelPlacing={() => setIsPlacingPoint(false)}
+            onNotify={showToast}
           />
         </main>
 
-        {/* Right Details Panel */}
+        {/* Right Object Passport Drawer */}
         {selectedPoint && (
           <PointDetailsPanel
             point={selectedPoint}
@@ -548,7 +688,7 @@ export function App() {
               await api.deletePoint(token, pointId);
               setSelectedPointId(null);
               await loadPoints(token);
-              showToast('Об’єкт видалено');
+              showToast('Об’єкт видалено з карти');
             }}
             onCreateEvent={async (pointId: string, input: CreateEventInput) => {
               await api.createEvent(token, pointId, input);
@@ -578,11 +718,12 @@ export function App() {
               await api.deleteComment(token, commentId);
               await loadPoints(token);
             }}
+            onNotify={showToast}
           />
         )}
       </div>
 
-      {/* Create / Edit Point Modal */}
+      {/* Create / Edit Object Modal */}
       {(showCreateModal || editingPoint) && (
         <PointFormModal
           initialCoords={pickedCoords}
@@ -596,18 +737,18 @@ export function App() {
             if (editingPoint) {
               await api.updatePoint(token, editingPoint.id, input);
               await loadPoints(token);
-              showToast('Дані об’єкта оновлено');
+              showToast('Паспорт об’єкта оновлено');
             } else {
               const created = await api.createPoint(token, input);
               await loadPoints(token);
               setSelectedPointId(created.id);
-              showToast('Новий об’єкт додано на спільну карту');
+              showToast('Об’єкт додано на спільну карту «Явір-2000»');
             }
           }}
         />
       )}
 
-      {/* Team Email Access Management Modal */}
+      {/* Employee Email Access Modal */}
       {showAccessModal && (
         <AccessModal
           token={token}
