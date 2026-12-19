@@ -39,15 +39,23 @@ interface UkraineMapProps {
   onNotify: (msg: string) => void;
 }
 
+const customTileKey = (import.meta.env.VITE_MAPTILER_API_KEY as string | undefined)?.trim();
+
 const TILE_LAYERS: Record<MapLayerStyle, { url: string; attribution: string; label: string }> = {
-  clean: {
-    label: 'Схема',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-  },
+  clean: customTileKey
+    ? {
+        label: 'Схема',
+        url: `https://api.maptiler.com/maps/positron/{z}/{x}/{y}.png?key=${customTileKey}`,
+        attribution: '&copy; MapTiler &copy; OpenStreetMap',
+      }
+    : {
+        label: 'Схема',
+        url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+        attribution: '&copy; OpenStreetMap, HOT',
+      },
   streets: {
     label: 'Вулиці',
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap',
   },
   satellite: {
