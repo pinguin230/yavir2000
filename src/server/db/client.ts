@@ -34,13 +34,19 @@ CREATE TABLE IF NOT EXISTS service_points (
   latitude DOUBLE PRECISION NOT NULL,
   longitude DOUBLE PRECISION NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  assigned_to_email TEXT,
+  assigned_to_name TEXT,
   created_by_email TEXT NOT NULL,
   created_by_name TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE service_points ADD COLUMN IF NOT EXISTS assigned_to_email TEXT;
+ALTER TABLE service_points ADD COLUMN IF NOT EXISTS assigned_to_name TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_service_points_region ON service_points (region);
+CREATE INDEX IF NOT EXISTS idx_service_points_assigned ON service_points (assigned_to_email);
 
 CREATE TABLE IF NOT EXISTS service_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

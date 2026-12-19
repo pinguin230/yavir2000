@@ -198,11 +198,20 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // Map Points CRUD
   app.get('/api/points', { preHandler: requireAuthorizedUser }, async (req) => {
     const points = await mapRepo.listPoints();
-    const query = req.query as { region?: string; month?: string } | undefined;
+    const query = req.query as
+      | { region?: string; month?: string; assignedTo?: string }
+      | undefined;
 
     return points.filter((p) => {
       if (query?.region && p.region !== query.region) return false;
       if (query?.month && !p.events.some((e) => e.serviceMonth === query.month)) return false;
+      if (query?.assignedTo) {
+        if (query.assignedTo === 'unassigned') {
+          if (p.assignedToEmail) return false;
+        } else if (p.assignedToEmail !== query.assignedTo.toLowerCase()) {
+          return false;
+        }
+      }
       return true;
     });
   });

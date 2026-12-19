@@ -31,6 +31,8 @@ describe('Ukraine Region Detection, Monthly State & Demo Seed', () => {
       latitude: 50.4,
       longitude: 30.5,
       description: '',
+      assignedToEmail: null,
+      assignedToName: null,
       createdByEmail: 'admin@security.ua',
       createdByName: 'Адмін',
       createdAt: new Date().toISOString(),

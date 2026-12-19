@@ -1,6 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { Search, X } from 'lucide-react';
-import type { CreatePointInput, ServicePointDto } from '../../shared/schemas.js';
+import { Search, UserCheck, X } from 'lucide-react';
+import type {
+  AuthorizedUserDto,
+  CreatePointInput,
+  ServicePointDto,
+} from '../../shared/schemas.js';
 import {
   UKRAINE_BOUNDS,
   UKRAINE_REGIONS,
@@ -11,6 +15,8 @@ import { searchUkraineAddress, type GeocodedPlace } from '../lib/geocode.js';
 interface PointFormModalProps {
   initialCoords?: { lat: number; lng: number; address?: string } | null;
   editingPoint?: ServicePointDto | null;
+  colleagues: AuthorizedUserDto[];
+  currentUserEmail: string | null;
   onClose: () => void;
   onSubmit: (data: CreatePointInput) => Promise<void>;
 }
@@ -29,6 +35,8 @@ const EQUIPMENT_CHIPS = [
 export function PointFormModal({
   initialCoords,
   editingPoint,
+  colleagues,
+  currentUserEmail,
   onClose,
   onSubmit,
 }: PointFormModalProps) {
@@ -45,6 +53,9 @@ export function PointFormModal({
   const [latitude, setLatitude] = useState(String(defaultLat));
   const [longitude, setLongitude] = useState(String(defaultLng));
   const [description, setDescription] = useState(editingPoint?.description ?? '');
+  const [assignedEmail, setAssignedEmail] = useState<string>(
+    editingPoint?.assignedToEmail ?? currentUserEmail ?? '',
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -102,6 +113,8 @@ export function PointFormModal({
       return;
     }
 
+    const chosenColleague = colleagues.find((c) => c.email === assignedEmail);
+
     setSaving(true);
     try {
       await onSubmit({
@@ -111,6 +124,12 @@ export function PointFormModal({
         latitude: latNum,
         longitude: lngNum,
         description: description.trim(),
+        assignedToEmail: assignedEmail ? assignedEmail : null,
+        assignedToName: chosenColleague
+          ? chosenColleague.displayName
+          : assignedEmail
+            ? assignedEmail
+            : null,
       });
       onClose();
     } catch (err) {
@@ -121,21 +140,23 @@ export function PointFormModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[2000] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-3xl bg-white border border-[#dcdcd6] p-6 shadow-[0_24px_64px_rgba(17,17,17,0.18)] max-h-[92vh] overflow-y-auto">
-        <div className="flex items-start justify-between gap-3 mb-5">
+    <div className="fixed inset-0 z-[2000] bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4">
+      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-white border border-[#dcdcd6] p-5 sm:p-6 shadow-[0_24px_64px_rgba(17,17,17,0.18)] max-h-[92dvh] overflow-y-auto">
+        <div className="w-10 h-1 rounded-full bg-[#dcdcd6] mx-auto mb-3 sm:hidden" />
+
+        <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base font-semibold text-[#111111]">
               {editingPoint ? 'Редагування паспорта об’єкта' : 'Новий об’єкт охорони'}
             </h2>
             <p className="text-xs text-[#666666] mt-0.5">
-              Об’єкт одразу з’явиться на спільній карті всіх підрозділів «Явір-2000»
+              Закріпіть відповідального інженера та вкажіть обладнання
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-[#666666] hover:text-[#111111] hover:bg-[#f2f2ef] cursor-pointer"
+            className="p-2 rounded-full text-[#666666] hover:text-[#111111] hover:bg-[#f2f2ef] cursor-pointer touch-manipulation"
           >
             <X className="w-4 h-4" />
           </button>
@@ -147,7 +168,7 @@ export function PointFormModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
             <label className="block text-xs font-medium text-[#333432] mb-1">
               Назва об’єкта / пультовий номер *
@@ -156,17 +177,37 @@ export function PointFormModal({
               type="text"
               required
               minLength={2}
-              autoFocus
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Напр.: Логістичний склад «Полтава-Південь» — №218"
-              className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2 text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
+              placeholder="Напр.: Склад «Полтава-Південь» — №218"
+              className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2.5 text-base sm:text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
             />
+          </div>
+
+          {/* Colleague Assignment */}
+          <div>
+            <label className="block text-xs font-medium text-[#333432] mb-1 flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-[#5e5f5c]" />
+              Відповідальний співробітник (розподіл обов’язків)
+            </label>
+            <select
+              value={assignedEmail}
+              onChange={(e) => setAssignedEmail(e.target.value)}
+              className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2.5 text-base sm:text-xs font-medium text-[#111111] focus:outline-none"
+            >
+              <option value="">— Не закріплено (спільний пул) —</option>
+              {colleagues.map((c) => (
+                <option key={c.id} value={c.email}>
+                  {c.displayName} ({c.email})
+                  {c.email === currentUserEmail ? ' · Ви' : ''}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-[#333432] mb-1">
-              Адреса (можна знайти координати автоматично)
+              Адреса (пошук координат по Україні)
             </label>
             <div className="flex gap-2">
               <input
@@ -174,16 +215,16 @@ export function PointFormModal({
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Полтава, вул. Соборності, 46"
-                className="flex-1 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2 text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
+                className="flex-1 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2.5 text-base sm:text-sm text-[#111111] placeholder:text-[#999994] focus:outline-none transition"
               />
               <button
                 type="button"
                 onClick={() => void handleLookupAddress()}
                 disabled={geoLoading}
-                className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-[#f2f2ef] hover:bg-[#e5e5e0] px-3 py-2 text-xs font-medium text-[#111111] transition cursor-pointer"
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-[#f2f2ef] hover:bg-[#e5e5e0] px-3 py-2.5 text-xs font-medium text-[#111111] transition cursor-pointer touch-manipulation"
               >
                 <Search className="w-3.5 h-3.5" />
-                {geoLoading ? 'Пошук...' : 'Знайти на карті'}
+                {geoLoading ? '...' : 'Знайти'}
               </button>
             </div>
 
@@ -194,7 +235,7 @@ export function PointFormModal({
                     key={`${s.lat}-${s.lng}-${idx}`}
                     type="button"
                     onClick={() => applyPlace(s)}
-                    className="w-full text-left px-3 py-2 hover:bg-white text-xs transition cursor-pointer"
+                    className="w-full text-left px-3 py-2.5 hover:bg-white text-xs transition cursor-pointer touch-manipulation"
                   >
                     <div className="font-medium text-[#111111]">{s.shortAddress}</div>
                     <div className="text-[11px] text-[#767773] truncate">{s.displayName}</div>
@@ -212,7 +253,7 @@ export function PointFormModal({
               <select
                 value={region}
                 onChange={(e) => setRegion(e.target.value)}
-                className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-2.5 py-2 text-xs font-medium text-[#111111] focus:outline-none"
+                className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-2.5 py-2.5 text-base sm:text-xs font-medium text-[#111111] focus:outline-none"
               >
                 {UKRAINE_REGIONS.map((reg) => (
                   <option key={reg} value={reg}>
@@ -221,51 +262,53 @@ export function PointFormModal({
                 ))}
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-[#333432] mb-1">
-                Широта (Lat) *
-              </label>
-              <input
-                type="number"
-                step="any"
-                required
-                value={latitude}
-                onChange={(e) => {
-                  setLatitude(e.target.value);
-                  const la = Number(e.target.value);
-                  const ln = Number(longitude);
-                  if (!Number.isNaN(la) && !Number.isNaN(ln)) {
-                    setRegion(detectNearestRegion(la, ln));
-                  }
-                }}
-                className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-xs font-mono-num text-[#111111] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#333432] mb-1">
-                Довгота (Lng) *
-              </label>
-              <input
-                type="number"
-                step="any"
-                required
-                value={longitude}
-                onChange={(e) => {
-                  setLongitude(e.target.value);
-                  const la = Number(latitude);
-                  const ln = Number(e.target.value);
-                  if (!Number.isNaN(la) && !Number.isNaN(ln)) {
-                    setRegion(detectNearestRegion(la, ln));
-                  }
-                }}
-                className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-xs font-mono-num text-[#111111] focus:outline-none"
-              />
+            <div className="grid grid-cols-2 sm:contents gap-2">
+              <div>
+                <label className="block text-xs font-medium text-[#333432] mb-1">
+                  Широта *
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={latitude}
+                  onChange={(e) => {
+                    setLatitude(e.target.value);
+                    const la = Number(e.target.value);
+                    const ln = Number(longitude);
+                    if (!Number.isNaN(la) && !Number.isNaN(ln)) {
+                      setRegion(detectNearestRegion(la, ln));
+                    }
+                  }}
+                  className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-xs font-mono-num text-[#111111] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#333432] mb-1">
+                  Довгота *
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={longitude}
+                  onChange={(e) => {
+                    setLongitude(e.target.value);
+                    const la = Number(latitude);
+                    const ln = Number(e.target.value);
+                    if (!Number.isNaN(la) && !Number.isNaN(ln)) {
+                      setRegion(detectNearestRegion(la, ln));
+                    }
+                  }}
+                  className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-xs font-mono-num text-[#111111] focus:outline-none"
+                />
+              </div>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-[#333432] mb-1.5">
-              Встановлені системи та обладнання
+              Обладнання та системи безпеки
             </label>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {EQUIPMENT_CHIPS.map((chip) => (
@@ -273,7 +316,7 @@ export function PointFormModal({
                   key={chip}
                   type="button"
                   onClick={() => appendEquipmentChip(chip)}
-                  className="rounded-full bg-[#f3f3f0] hover:bg-[#fdd746] text-[11px] font-medium text-[#333432] hover:text-[#111111] px-2.5 py-1 transition cursor-pointer"
+                  className="rounded-full bg-[#f3f3f0] hover:bg-[#fdd746] text-[11px] font-medium text-[#333432] hover:text-[#111111] px-2.5 py-1.5 transition cursor-pointer touch-manipulation"
                 >
                   + {chip}
                 </button>
@@ -283,29 +326,29 @@ export function PointFormModal({
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Тип ППК, кількість шлейфів/камер, резервне живлення, відповідальна особа..."
-              className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2 text-xs text-[#111111] placeholder:text-[#999994] focus:outline-none resize-none transition"
+              placeholder="Тип ППК, кількість шлейфів/камер, резервне живлення..."
+              className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2 text-base sm:text-xs text-[#111111] placeholder:text-[#999994] focus:outline-none resize-none transition"
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-2 pb-[env(safe-area-inset-bottom)]">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full px-4 py-2 text-xs font-medium text-[#5e5f5c] hover:text-[#111111] hover:bg-[#f2f2ef] transition cursor-pointer"
+              className="rounded-full px-4 py-2.5 text-xs font-medium text-[#5e5f5c] hover:text-[#111111] hover:bg-[#f2f2ef] transition cursor-pointer touch-manipulation"
             >
               Скасувати
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-full bg-[#fdd746] hover:bg-[#f4ca25] disabled:opacity-50 px-5 py-2 text-xs font-semibold text-[#111111] transition cursor-pointer"
+              className="rounded-full bg-[#fdd746] hover:bg-[#f4ca25] disabled:opacity-50 px-5 py-2.5 text-xs font-semibold text-[#111111] transition cursor-pointer touch-manipulation"
             >
               {saving
                 ? 'Збереження...'
                 : editingPoint
                   ? 'Зберегти зміни'
-                  : 'Додати об’єкт на карту'}
+                  : 'Додати об’єкт'}
             </button>
           </div>
         </form>

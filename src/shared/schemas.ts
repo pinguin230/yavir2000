@@ -23,6 +23,14 @@ export const createPointSchema = z.object({
     .min(UKRAINE_BOUNDS.minLng, 'Довгота поза межами карти України')
     .max(UKRAINE_BOUNDS.maxLng, 'Довгота поза межами карти України'),
   description: z.string().trim().max(1000).default(''),
+  assignedToEmail: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email('Некоректна пошта відповідального')
+    .nullable()
+    .optional(),
+  assignedToName: z.string().trim().max(120).nullable().optional(),
 });
 
 export type CreatePointInput = z.infer<typeof createPointSchema>;
@@ -116,6 +124,8 @@ export interface ServicePointDto {
   latitude: number;
   longitude: number;
   description: string;
+  assignedToEmail: string | null;
+  assignedToName: string | null;
   createdByEmail: string;
   createdByName: string;
   createdAt: string;

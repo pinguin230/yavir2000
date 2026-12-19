@@ -41,6 +41,8 @@ export async function seedDemoDataIfEmpty(db: DrizzleDb): Promise<boolean> {
     latitude: 49.5895,
     longitude: 34.5512,
     description: 'ППК Yavir Hub + пожежне спостерігання 24/7, 18 IP-камер, резерв LiFePO4 24V.',
+    assignedToEmail: 'engineer@security.ua',
+    assignedToName: 'Тарас Мельник — Інженер ПЦС',
     createdByEmail: 'admin@security.ua',
     createdByName: 'Олександр Коваль',
   });
@@ -70,6 +72,8 @@ export async function seedDemoDataIfEmpty(db: DrizzleDb): Promise<boolean> {
     latitude: 50.4378,
     longitude: 30.5267,
     description: 'Комплект SICH + Ajax Fibra, 24 камери відеоспостереження, тривожна кнопка ГШР.',
+    assignedToEmail: 'engineer@security.ua',
+    assignedToName: 'Тарас Мельник — Інженер ПЦС',
     createdByEmail: 'admin@security.ua',
     createdByName: 'Олександр Коваль',
   });
@@ -99,6 +103,8 @@ export async function seedDemoDataIfEmpty(db: DrizzleDb): Promise<boolean> {
     latitude: 49.8245,
     longitude: 23.9362,
     description: 'Периметральні ІЧ-бар’єри, 16 купольних камер, ППК Оріон NOVA.',
+    assignedToEmail: 'engineer@security.ua',
+    assignedToName: 'Тарас Мельник — Інженер ПЦС',
     createdByEmail: 'admin@security.ua',
     createdByName: 'Олександр Коваль',
   });
@@ -131,6 +137,8 @@ export async function seedDemoDataIfEmpty(db: DrizzleDb): Promise<boolean> {
     latitude: 48.4647,
     longitude: 35.0462,
     description: 'Сейфова кімната, вібродатчики, дві незалежні лінії зв’язку ПЦС (GSM + Ethernet).',
+    assignedToEmail: 'admin@security.ua',
+    assignedToName: 'Олександр Коваль — Керівник служби ТО',
     createdByEmail: 'dispatcher@security.ua',
     createdByName: 'Ірина Савченко',
   });

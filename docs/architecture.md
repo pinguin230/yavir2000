@@ -12,13 +12,15 @@
    - Додавання робочих точок (об'єктів охорони) кліком по карті України із зазначенням області, адреси та опису системи.
    - Створення записів обслуговування (`service_events`) з прив'язкою до місяця (`YYYY-MM`), запланованої дати, виконавця та замітки.
    - Відмітка про виконання івенту (`planned` → `completed`) із фіксацією часу виконання (`completed_at`) та співробітника (`performed_by_email`, `performed_by_name`).
-   - Фільтрація карти за місяцем обслуговування, областю та статусом виконання.
+   - Фільтрація карти за місяцем обслуговування, областю, відповідальним співробітником та статусом виконання.
+   - Закріплення об'єктів за конкретними інженерами/колегами (`assigned_to_email`, `assigned_to_name`) для розподілу обов'язків.
+   - Побудова та оптимізація маршрутів об'їзду між кількома об'єктами прямо на карті (Nearest-Neighbor + 2-Opt TSP + дорожня геометрія OSRM із розрахунком км і часу між точками, включно зі стартом від поточної GPS-позиції).
    - Додавання коментарів/заміток до точки з історією авторів та часу.
 
 ## 3. Схема бази даних (PostgreSQL / Drizzle ORM)
 
 - `authorized_users`: `id`, `email` (unique, lowercase), `display_name`, `role` (`admin` | `member`), `created_at`
-- `service_points`: `id`, `title`, `region`, `address`, `latitude`, `longitude`, `description`, `created_by_email`, `created_by_name`, `created_at`, `updated_at`
+- `service_points`: `id`, `title`, `region`, `address`, `latitude`, `longitude`, `description`, `assigned_to_email`, `assigned_to_name`, `created_by_email`, `created_by_name`, `created_at`, `updated_at`
 - `service_events`: `id`, `point_id` (FK cascade), `title`, `service_month` (`YYYY-MM`), `scheduled_date` (`YYYY-MM-DD`), `status` (`planned` | `completed`), `performed_by_email`, `performed_by_name`, `completed_at`, `notes`, `created_by_email`, `created_at`, `updated_at`
 - `point_comments`: `id`, `point_id` (FK cascade), `content`, `author_email`, `author_name`, `created_at`
 

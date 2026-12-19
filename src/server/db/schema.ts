@@ -25,6 +25,8 @@ export const servicePoints = pgTable(
     latitude: doublePrecision('latitude').notNull(),
     longitude: doublePrecision('longitude').notNull(),
     description: text('description').notNull().default(''),
+    assignedToEmail: text('assigned_to_email'),
+    assignedToName: text('assigned_to_name'),
     createdByEmail: text('created_by_email').notNull(),
     createdByName: text('created_by_name').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

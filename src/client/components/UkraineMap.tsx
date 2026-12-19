@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import L from 'leaflet';
 import {
+  Check,
   Compass,
   Copy,
+  LocateFixed,
   MapPinPlus,
   Plus,
   Search,
   X,
 } from 'lucide-react';
 import type { ServicePointDto } from '../../shared/schemas.js';
+import type { RouteNode } from '../../shared/routing.js';
 import {
   UKRAINE_BOUNDS,
   UKRAINE_CENTER,
@@ -17,6 +20,7 @@ import {
 } from '../../shared/ukraine.js';
 import { getPointStateForMonth, type PointMonthState } from '../lib/months.js';
 import { searchUkraineAddress, type GeocodedPlace } from '../lib/geocode.js';
+import type { ComputedRoadRoute } from '../lib/route-engine.js';
 
 export type MapLayerStyle = 'clean' | 'streets' | 'satellite';
 
@@ -25,6 +29,9 @@ interface UkraineMapProps {
   selectedPointId: string | null;
   selectedMonth: string | 'all';
   isPlacingPoint: boolean;
+  routeStops: RouteNode[];
+  computedRoute: ComputedRoadRoute | null;
+  fitRouteSeq: number;
   focusTarget: { lat: number; lng: number; zoom?: number; seq: number } | null;
   onSelectPoint: (pointId: string) => void;
   onMapPickCoordinates: (lat: number, lng: number, prefillAddress?: string) => void;
@@ -50,8 +57,11 @@ const TILE_LAYERS: Record<MapLayerStyle, { url: string; attribution: string; lab
   },
 };
 
-function buildYavirMarkerHtml(state: PointMonthState, isSelected: boolean): string {
-  // Architectural tactile pins tailored to Yavir-2000 identity
+function buildYavirMarkerHtml(
+  state: PointMonthState,
+  isSelected: boolean,
+  routeOrderNumber: number | null,
+): string {
   const spec =
     state === 'completed'
       ? {
@@ -74,10 +84,34 @@ function buildYavirMarkerHtml(state: PointMonthState, isSelected: boolean): stri
             icon: `<span style="width:6px;height:6px;border-radius:999px;background:#ffffff;display:block"></span>`,
           };
 
-  const size = isSelected ? 36 : 28;
+  const size = isSelected ? 38 : routeOrderNumber !== null ? 33 : 29;
   const outerRing = isSelected
-    ? '0 0 0 3px #111111, 0 0 0 7px rgba(253, 215, 70, 0.75), 0 10px 22px rgba(0,0,0,0.28)'
-    : '0 3px 10px rgba(17,17,17,0.24)';
+    ? '0 0 0 3px #111111, 0 0 0 7px rgba(253, 215, 70, 0.8), 0 10px 22px rgba(0,0,0,0.28)'
+    : routeOrderNumber !== null
+      ? '0 0 0 2.5px #111111, 0 4px 14px rgba(17,17,17,0.3)'
+      : '0 3px 10px rgba(17,17,17,0.24)';
+
+  const routeBadge =
+    routeOrderNumber !== null
+      ? `<span style="
+          position:absolute;
+          top:-7px;
+          right:-7px;
+          min-width:18px;
+          height:18px;
+          padding:0 4px;
+          border-radius:999px;
+          background:#131515;
+          color:#fdd746;
+          border:1.5px solid #ffffff;
+          font-size:10px;
+          font-weight:800;
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          font-family:'JetBrains Mono',monospace;
+        ">${routeOrderNumber}</span>`
+      : '';
 
   return `
     <div class="yavir-pin" style="
@@ -90,6 +124,7 @@ function buildYavirMarkerHtml(state: PointMonthState, isSelected: boolean): stri
       box-shadow:${outerRing};
     ">
       ${spec.icon}
+      ${routeBadge}
     </div>
   `;
 }
@@ -99,6 +134,9 @@ export function UkraineMap({
   selectedPointId,
   selectedMonth,
   isPlacingPoint,
+  routeStops,
+  computedRoute,
+  fitRouteSeq,
   focusTarget,
   onSelectPoint,
   onMapPickCoordinates,
@@ -108,10 +146,13 @@ export function UkraineMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const previewPinRef = useRef<L.Marker | null>(null);
 
   const [layerStyle, setLayerStyle] = useState<MapLayerStyle>('clean');
+  const [searchOpenMobile, setSearchOpenMobile] = useState(false);
+  const [locatingMe, setLocatingMe] = useState(false);
   const [contextSpot, setContextSpot] = useState<{
     lat: number;
     lng: number;
@@ -121,7 +162,6 @@ export function UkraineMap({
     y: number;
   } | null>(null);
 
-  // Floating address finder on map
   const [geoQuery, setGeoQuery] = useState('');
   const [geoResults, setGeoResults] = useState<GeocodedPlace[]>([]);
   const [geoLoading, setGeoLoading] = useState(false);
@@ -157,7 +197,6 @@ export function UkraineMap({
       maxZoom: 19,
     }).addTo(map);
 
-    // Стриманий контур кордону України у стилі Yavir
     L.polyline(UKRAINE_OUTLINE_COORDS, {
       color: '#131515',
       weight: 1.75,
@@ -166,6 +205,7 @@ export function UkraineMap({
       interactive: false,
     }).addTo(map);
 
+    routeLayerRef.current = L.layerGroup().addTo(map);
     markersLayerRef.current = L.layerGroup().addTo(map);
 
     map.on('click', (e: L.LeafletMouseEvent) => {
@@ -177,7 +217,7 @@ export function UkraineMap({
       );
     });
 
-    // Right-click anywhere on Ukraine map opens quick action menu!
+    // Right-click (desktop) OR long-press (mobile touch triggers contextmenu in Leaflet!)
     map.on('contextmenu', (e: L.LeafletMouseEvent) => {
       const lat = Number(e.latlng.lat.toFixed(6));
       const lng = Number(e.latlng.lng.toFixed(6));
@@ -194,8 +234,8 @@ export function UkraineMap({
         lat,
         lng,
         region: detectNearestRegion(lat, lng),
-        x: Math.min(containerPt.x, (containerRef.current?.clientWidth ?? 500) - 240),
-        y: Math.min(containerPt.y, (containerRef.current?.clientHeight ?? 500) - 130),
+        x: Math.min(containerPt.x, (containerRef.current?.clientWidth ?? 360) - 245),
+        y: Math.min(containerPt.y, (containerRef.current?.clientHeight ?? 500) - 140),
       });
     });
 
@@ -208,12 +248,12 @@ export function UkraineMap({
     return () => {
       map.remove();
       mapRef.current = null;
+      routeLayerRef.current = null;
       markersLayerRef.current = null;
       tileLayerRef.current = null;
     };
   }, []);
 
-  // Switch tile layer cleanly
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -233,40 +273,110 @@ export function UkraineMap({
     el.style.cursor = isPlacingPoint ? 'crosshair' : '';
   }, [isPlacingPoint]);
 
-  // Render object pins
+  // Draw Multi-Stop Road Route Directly on Our Map!
+  useEffect(() => {
+    const routeLayer = routeLayerRef.current;
+    if (!routeLayer) return;
+    routeLayer.clearLayers();
+
+    if (computedRoute && computedRoute.coordinates.length >= 2) {
+      // High-contrast dark casing + Yavir yellow route line (visible on Clean, Streets & Satellite)
+      L.polyline(computedRoute.coordinates, {
+        color: '#131515',
+        weight: 8,
+        opacity: 0.88,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false,
+      }).addTo(routeLayer);
+
+      L.polyline(computedRoute.coordinates, {
+        color: '#fdd746',
+        weight: 4.5,
+        opacity: 1,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false,
+      }).addTo(routeLayer);
+    }
+
+    // If first stop is engineer's GPS location, render a crisp GPS origin beacon
+    const gpsOrigin = routeStops.find((s) => s.isOrigin);
+    if (gpsOrigin) {
+      const gpsIcon = L.divIcon({
+        className: 'yavir-pin-wrapper',
+        html: `<div style="
+          width:30px;height:30px;border-radius:999px;
+          background:#131515;color:#fdd746;border:2.5px solid #fdd746;
+          box-shadow:0 4px 14px rgba(0,0,0,0.35);
+          display:flex;align-items:center;justify-content:center;
+          font-size:9px;font-weight:800;font-family:'JetBrains Mono',monospace;
+        ">GPS</div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+      });
+      L.marker([gpsOrigin.lat, gpsOrigin.lng], { icon: gpsIcon, zIndexOffset: 1200 })
+        .bindTooltip('Ваша поточна GPS-позиція (Старт)', {
+          direction: 'top',
+          offset: [0, -14],
+          className: 'yavir-tooltip',
+        })
+        .addTo(routeLayer);
+    }
+  }, [computedRoute, routeStops]);
+
+  // Fit route bounds when requested
+  useEffect(() => {
+    if (!fitRouteSeq || !mapRef.current || routeStops.length < 2) return;
+    const latLngs =
+      computedRoute && computedRoute.coordinates.length >= 2
+        ? computedRoute.coordinates
+        : routeStops.map((s) => [s.lat, s.lng] as [number, number]);
+    mapRef.current.fitBounds(L.latLngBounds(latLngs), {
+      padding: [48, 48],
+      maxZoom: 14,
+    });
+  }, [fitRouteSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Render object pins with route sequence numbers
   useEffect(() => {
     const layer = markersLayerRef.current;
     if (!layer) return;
     layer.clearLayers();
 
+    const routeIndexByPointId = new Map<string, number>();
+    routeStops.forEach((stop, idx) => {
+      if (stop.pointId) {
+        routeIndexByPointId.set(stop.pointId, idx + 1);
+      }
+    });
+
     for (const point of points) {
       const state = getPointStateForMonth(point, selectedMonth);
       const isSelected = point.id === selectedPointId;
-      const size = isSelected ? 36 : 28;
+      const routeNum = routeIndexByPointId.get(point.id) ?? null;
+      const size = isSelected ? 38 : routeNum !== null ? 33 : 29;
 
       const icon = L.divIcon({
         className: 'yavir-pin-wrapper',
-        html: buildYavirMarkerHtml(state, isSelected),
+        html: buildYavirMarkerHtml(state, isSelected, routeNum),
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
       });
 
       const marker = L.marker([point.latitude, point.longitude], {
         icon,
-        zIndexOffset: isSelected ? 1000 : state === 'planned' ? 400 : 100,
+        zIndexOffset: isSelected ? 1100 : routeNum !== null ? 800 : state === 'planned' ? 400 : 100,
       });
 
-      const statusText =
-        state === 'completed'
-          ? 'ТО виконано'
-          : state === 'planned'
-            ? 'У графіку ТО'
-            : 'Без робіт за період';
+      const assigneeLine = point.assignedToName
+        ? `<div style="font-size:10px;color:#e2e2dd;margin-top:2px">Інженер: ${point.assignedToName}</div>`
+        : '';
 
       marker.bindTooltip(
-        `<div style="font-weight:600;font-size:12px;line-height:1.3">${point.title}</div>
+        `<div style="font-weight:600;font-size:12px;line-height:1.3">${routeNum ? `#${routeNum} · ` : ''}${point.title}</div>
          <div style="font-size:11px;color:#b8b8b3;margin-top:2px">${point.region}${point.address ? ` · ${point.address}` : ''}</div>
-         <div style="font-size:10px;color:#fdd746;font-weight:600;margin-top:3px">${statusText}</div>`,
+         ${assigneeLine}`,
         {
           direction: 'top',
           offset: [0, -16],
@@ -282,7 +392,7 @@ export function UkraineMap({
 
       marker.addTo(layer);
     }
-  }, [points, selectedPointId, selectedMonth, onSelectPoint]);
+  }, [points, selectedPointId, selectedMonth, routeStops, onSelectPoint]);
 
   useEffect(() => {
     if (!focusTarget || !mapRef.current) return;
@@ -312,6 +422,7 @@ export function UkraineMap({
 
   function selectGeocodedPlace(place: GeocodedPlace) {
     setGeoResults([]);
+    setSearchOpenMobile(false);
     const map = mapRef.current;
     if (!map) return;
 
@@ -337,8 +448,8 @@ export function UkraineMap({
       lng: place.lng,
       region: place.region,
       address: place.shortAddress,
-      x: Math.round((containerRef.current?.clientWidth ?? 600) / 2 - 115),
-      y: Math.round((containerRef.current?.clientHeight ?? 500) / 2 - 115),
+      x: Math.max(16, Math.round((containerRef.current?.clientWidth ?? 360) / 2 - 120)),
+      y: Math.max(60, Math.round((containerRef.current?.clientHeight ?? 500) / 2 - 120)),
     });
   }
 
@@ -353,117 +464,189 @@ export function UkraineMap({
     });
   }
 
+  function locateMeOnMap() {
+    if (!navigator.geolocation) {
+      onNotify('Геолокація недоступна у браузері');
+      return;
+    }
+    setLocatingMe(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingMe(false);
+        const { latitude, longitude } = pos.coords;
+        mapRef.current?.flyTo([latitude, longitude], 13, { duration: 0.6 });
+      },
+      () => {
+        setLocatingMe(false);
+        onNotify('Дозвольте доступ до GPS у браузері');
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  }
+
+  function confirmCenterPlacement() {
+    const c = mapRef.current?.getCenter();
+    if (!c) return;
+    onMapPickCoordinates(Number(c.lat.toFixed(6)), Number(c.lng.toFixed(6)));
+  }
+
   return (
     <div className="relative w-full h-full select-none">
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Top-left floating Address Finder on Map */}
-      <div className="absolute top-3.5 left-3.5 z-[950] w-72 sm:w-80">
-        <form
-          onSubmit={handleGeoSearch}
-          className="flex items-center bg-white/95 backdrop-blur-md border border-[#dcdcd6] rounded-full shadow-[0_4px_20px_rgba(17,17,17,0.08)] px-3 py-1.5 transition focus-within:border-[#111111]"
-        >
-          <Search className="w-3.5 h-3.5 text-[#767773] shrink-0 mr-2" />
-          <input
-            type="text"
-            value={geoQuery}
-            onChange={(e) => {
-              setGeoQuery(e.target.value);
-              if (!e.target.value.trim()) setGeoResults([]);
-            }}
-            placeholder="Знайти місто або вулицю на карті..."
-            className="w-full bg-transparent text-xs text-[#111111] placeholder:text-[#8a8b87] focus:outline-none"
-          />
-          {geoQuery && (
+      {/* Mobile-friendly Center Crosshair Target during Placement Mode */}
+      {isPlacingPoint && (
+        <>
+          <div className="pointer-events-none absolute inset-0 z-[990] flex items-center justify-center">
+            <div className="relative flex items-center justify-center -translate-y-3">
+              <div className="w-9 h-9 rounded-full bg-[#fdd746] border-[3px] border-[#111111] shadow-xl flex items-center justify-center text-[#111111] font-bold">
+                +
+              </div>
+              <div className="absolute -bottom-2.5 w-2 h-2 rounded-full bg-[#111111]/40" />
+            </div>
+          </div>
+
+          <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-[1020] w-[calc(100%-24px)] max-w-sm rounded-2xl bg-[#131515] text-white p-3 shadow-2xl flex items-center justify-between gap-2">
+            <span className="text-xs leading-snug pl-1">
+              Наведіть приціл або торкніться місця на карті
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onCancelPlacing}
+                className="rounded-full bg-white/15 hover:bg-white/25 px-3 py-2 text-xs font-medium cursor-pointer touch-manipulation"
+              >
+                Скасувати
+              </button>
+              <button
+                type="button"
+                onClick={confirmCenterPlacement}
+                className="inline-flex items-center gap-1 rounded-full bg-[#fdd746] text-[#111111] px-3.5 py-2 text-xs font-semibold cursor-pointer touch-manipulation"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Тут
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Top Floating Controls: Responsive for Mobile & Desktop */}
+      <div className="absolute top-3 left-3 right-3 z-[950] flex items-start justify-between gap-2 pointer-events-none">
+        {/* Address Search: compact icon button on mobile unless expanded, full pill on desktop */}
+        <div className="pointer-events-auto">
+          <div className={`${searchOpenMobile ? 'block w-[calc(100vw-24px)] sm:w-80' : 'hidden sm:block sm:w-80'}`}>
+            <form
+              onSubmit={handleGeoSearch}
+              className="flex items-center bg-white/95 backdrop-blur-md border border-[#dcdcd6] rounded-full shadow-[0_4px_20px_rgba(17,17,17,0.08)] px-3 py-1.5 transition focus-within:border-[#111111]"
+            >
+              <Search className="w-3.5 h-3.5 text-[#767773] shrink-0 mr-2" />
+              <input
+                type="text"
+                value={geoQuery}
+                onChange={(e) => {
+                  setGeoQuery(e.target.value);
+                  if (!e.target.value.trim()) setGeoResults([]);
+                }}
+                placeholder="Вулиця або місто на карті..."
+                className="w-full bg-transparent text-xs text-[#111111] placeholder:text-[#8a8b87] focus:outline-none"
+              />
+              {(geoQuery || searchOpenMobile) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeoQuery('');
+                    setGeoResults([]);
+                    setSearchOpenMobile(false);
+                  }}
+                  className="p-1 text-[#767773] hover:text-[#111111] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={geoLoading}
+                className="ml-1 rounded-full bg-[#131515] text-white text-[11px] font-medium px-2.5 py-1 transition cursor-pointer shrink-0"
+              >
+                {geoLoading ? '...' : 'Знайти'}
+              </button>
+            </form>
+
+            {geoResults.length > 0 && (
+              <div className="mt-1.5 rounded-2xl bg-white border border-[#dcdcd6] shadow-xl overflow-hidden divide-y divide-[#efefe9]">
+                {geoResults.map((place, idx) => (
+                  <button
+                    key={`${place.lat}-${place.lng}-${idx}`}
+                    type="button"
+                    onClick={() => selectGeocodedPlace(place)}
+                    className="w-full text-left px-3.5 py-2.5 hover:bg-[#f7f7f4] transition cursor-pointer touch-manipulation"
+                  >
+                    <div className="text-xs font-medium text-[#111111] truncate">
+                      {place.shortAddress}
+                    </div>
+                    <div className="text-[11px] text-[#767773] truncate">{place.displayName}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {!searchOpenMobile && (
             <button
               type="button"
-              onClick={() => {
-                setGeoQuery('');
-                setGeoResults([]);
-                if (previewPinRef.current && mapRef.current) {
-                  mapRef.current.removeLayer(previewPinRef.current);
-                  previewPinRef.current = null;
-                }
-              }}
-              className="p-0.5 text-[#767773] hover:text-[#111111] cursor-pointer"
+              onClick={() => setSearchOpenMobile(true)}
+              title="Пошук адреси на карті"
+              className="sm:hidden h-10 w-10 rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] shadow-md flex items-center justify-center text-[#111111] touch-manipulation"
             >
-              <X className="w-3.5 h-3.5" />
+              <Search className="w-4 h-4" />
             </button>
           )}
-          <button
-            type="submit"
-            disabled={geoLoading}
-            className="ml-1.5 rounded-full bg-[#131515] hover:bg-black text-white text-[11px] font-medium px-2.5 py-1 transition cursor-pointer shrink-0"
-          >
-            {geoLoading ? '...' : 'Знайти'}
-          </button>
-        </form>
+        </div>
 
-        {geoResults.length > 0 && (
-          <div className="mt-1.5 rounded-2xl bg-white border border-[#dcdcd6] shadow-xl overflow-hidden divide-y divide-[#efefe9]">
-            {geoResults.map((place, idx) => (
-              <button
-                key={`${place.lat}-${place.lng}-${idx}`}
-                type="button"
-                onClick={() => selectGeocodedPlace(place)}
-                className="w-full text-left px-3.5 py-2.5 hover:bg-[#f7f7f4] transition cursor-pointer"
-              >
-                <div className="text-xs font-medium text-[#111111] truncate">
-                  {place.shortAddress}
-                </div>
-                <div className="text-[11px] text-[#767773] truncate">{place.displayName}</div>
-              </button>
-            ))}
+        {/* Layer Switcher & GPS Locate */}
+        {!searchOpenMobile && (
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={locateMeOnMap}
+              title="Моя GPS-позиція"
+              className="h-9 w-9 rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] hover:border-[#111111] shadow-sm flex items-center justify-center text-[#111111] transition cursor-pointer touch-manipulation"
+            >
+              <LocateFixed className={`w-4 h-4 ${locatingMe ? 'animate-pulse text-[#c9a200]' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={resetUkraineView}
+              title="Вся Україна"
+              className="h-9 px-3 rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] hover:border-[#111111] shadow-sm inline-flex items-center gap-1.5 text-xs font-medium text-[#111111] transition cursor-pointer touch-manipulation"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Україна</span>
+            </button>
+
+            <div className="inline-flex items-center rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] shadow-sm p-0.5">
+              {(['clean', 'streets', 'satellite'] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setLayerStyle(key)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer touch-manipulation ${
+                    layerStyle === key
+                      ? 'bg-[#131515] text-white'
+                      : 'text-[#5e5f5c] hover:text-[#111111]'
+                  }`}
+                >
+                  {TILE_LAYERS[key].label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Top-right Map Layer & Reset Controls */}
-      <div className="absolute top-3.5 right-3.5 z-[950] flex items-center gap-2">
-        <button
-          type="button"
-          onClick={resetUkraineView}
-          title="Показати всю Україну"
-          className="inline-flex items-center gap-1.5 rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] hover:border-[#111111] shadow-[0_4px_16px_rgba(17,17,17,0.07)] px-3 py-1.5 text-xs font-medium text-[#111111] transition cursor-pointer"
-        >
-          <Compass className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Вся Україна</span>
-        </button>
-
-        <div className="inline-flex items-center rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] shadow-[0_4px_16px_rgba(17,17,17,0.07)] p-0.5">
-          {(['clean', 'streets', 'satellite'] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setLayerStyle(key)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                layerStyle === key
-                  ? 'bg-[#131515] text-white'
-                  : 'text-[#5e5f5c] hover:text-[#111111]'
-              }`}
-            >
-              {TILE_LAYERS[key].label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Placement Mode Banner */}
-      {isPlacingPoint && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-[1000] rounded-full bg-[#131515] text-white pl-4 pr-2 py-1.5 text-xs font-medium shadow-xl flex items-center gap-3 border border-black/10">
-          <span className="inline-block w-2 h-2 rounded-full bg-[#fdd746]" />
-          <span>Клікніть у потрібне місце на карті України, щоб поставити об’єкт</span>
-          <button
-            type="button"
-            onClick={onCancelPlacing}
-            className="rounded-full bg-white/15 hover:bg-white/25 px-2.5 py-0.5 text-[11px] cursor-pointer"
-          >
-            Скасувати (Esc)
-          </button>
-        </div>
-      )}
-
-      {/* Right-click / Geocode Quick Context Card */}
+      {/* Right-click / Long-press Quick Context Card */}
       {contextSpot && (
         <div
           style={{ left: Math.max(12, contextSpot.x), top: Math.max(12, contextSpot.y) }}
@@ -487,7 +670,7 @@ export function UkraineMap({
                   previewPinRef.current = null;
                 }
               }}
-              className="text-[#767773] hover:text-[#111111] cursor-pointer"
+              className="text-[#767773] hover:text-[#111111] cursor-pointer p-1"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -504,7 +687,7 @@ export function UkraineMap({
                 }
                 onMapPickCoordinates(lat, lng, address);
               }}
-              className="w-full rounded-full bg-[#fdd746] hover:bg-[#f5cb22] text-[#111111] font-semibold text-xs py-1.5 px-3 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="w-full rounded-full bg-[#fdd746] hover:bg-[#f5cb22] text-[#111111] font-semibold text-xs py-2 px-3 flex items-center justify-center gap-1.5 transition cursor-pointer touch-manipulation"
             >
               <Plus className="w-3.5 h-3.5" />
               Додати об’єкт тут
@@ -516,7 +699,7 @@ export function UkraineMap({
                 onNotify('Координати скопійовано');
                 setContextSpot(null);
               }}
-              className="w-full rounded-full bg-[#f3f3f0] hover:bg-[#e8e8e3] text-[#111111] font-medium text-[11px] py-1.5 px-3 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="w-full rounded-full bg-[#f3f3f0] hover:bg-[#e8e8e3] text-[#111111] font-medium text-[11px] py-1.5 px-3 flex items-center justify-center gap-1.5 transition cursor-pointer touch-manipulation"
             >
               <Copy className="w-3 h-3" />
               Копіювати координати
@@ -525,27 +708,29 @@ export function UkraineMap({
         </div>
       )}
 
-      {/* Bottom-left Legend + Right-click hint */}
-      <div className="absolute bottom-4 left-3.5 z-[900] rounded-2xl border border-[#dcdcd6] bg-white/95 backdrop-blur-md px-3.5 py-2.5 shadow-[0_4px_18px_rgba(17,17,17,0.07)] text-[11px] text-[#4a4b48] space-y-1.5">
-        <div className="flex items-center gap-4">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#15803d] inline-block" />
-            <span className="font-medium text-[#111111]">ТО виконано</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#fdd746] border border-[#111111] inline-block" />
-            <span className="font-medium text-[#111111]">У плані</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#262726] inline-block" />
-            <span>Без ТО</span>
-          </span>
+      {/* Desktop Legend (hidden during mobile placement so map stays uncluttered on phone) */}
+      {!isPlacingPoint && (
+        <div className="hidden sm:block absolute bottom-4 left-3.5 z-[900] rounded-2xl border border-[#dcdcd6] bg-white/95 backdrop-blur-md px-3.5 py-2.5 shadow-[0_4px_18px_rgba(17,17,17,0.07)] text-[11px] text-[#4a4b48] space-y-1.5">
+          <div className="flex items-center gap-4">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#15803d] inline-block" />
+              <span className="font-medium text-[#111111]">ТО виконано</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#fdd746] border border-[#111111] inline-block" />
+              <span className="font-medium text-[#111111]">У плані</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#262726] inline-block" />
+              <span>Без ТО</span>
+            </span>
+          </div>
+          <div className="text-[10px] text-[#767773] flex items-center gap-1 pt-0.5 border-t border-[#ecece7]">
+            <MapPinPlus className="w-3 h-3 text-[#4a4b48]" />
+            <span>Правий клік або довге натискання — додати об’єкт у точку</span>
+          </div>
         </div>
-        <div className="text-[10px] text-[#767773] flex items-center gap-1 pt-0.5 border-t border-[#ecece7]">
-          <MapPinPlus className="w-3 h-3 text-[#4a4b48]" />
-          <span>Правий клік по карті — швидке додавання об’єкта в точку</span>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

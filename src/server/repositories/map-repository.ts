@@ -82,6 +82,8 @@ export class MapRepository {
       latitude: p.latitude,
       longitude: p.longitude,
       description: p.description,
+      assignedToEmail: p.assignedToEmail ?? null,
+      assignedToName: p.assignedToName ?? null,
       createdByEmail: p.createdByEmail,
       createdByName: p.createdByName,
       createdAt: p.createdAt.toISOString(),
@@ -117,6 +119,8 @@ export class MapRepository {
       latitude: p.latitude,
       longitude: p.longitude,
       description: p.description,
+      assignedToEmail: p.assignedToEmail ?? null,
+      assignedToName: p.assignedToName ?? null,
       createdByEmail: p.createdByEmail,
       createdByName: p.createdByName,
       createdAt: p.createdAt.toISOString(),
@@ -138,6 +142,8 @@ export class MapRepository {
         latitude: input.latitude,
         longitude: input.longitude,
         description: input.description ?? '',
+        assignedToEmail: input.assignedToEmail ?? null,
+        assignedToName: input.assignedToName ?? null,
         createdByEmail: input.createdByEmail,
         createdByName: input.createdByName,
       })
@@ -152,6 +158,8 @@ export class MapRepository {
       latitude: p.latitude,
       longitude: p.longitude,
       description: p.description,
+      assignedToEmail: p.assignedToEmail ?? null,
+      assignedToName: p.assignedToName ?? null,
       createdByEmail: p.createdByEmail,
       createdByName: p.createdByName,
       createdAt: p.createdAt.toISOString(),
@@ -180,6 +188,12 @@ export class MapRepository {
         ...(input.latitude !== undefined ? { latitude: input.latitude } : {}),
         ...(input.longitude !== undefined ? { longitude: input.longitude } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.assignedToEmail !== undefined
+          ? { assignedToEmail: input.assignedToEmail }
+          : {}),
+        ...(input.assignedToName !== undefined
+          ? { assignedToName: input.assignedToName }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(servicePoints.id, id));
