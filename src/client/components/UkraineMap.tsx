@@ -39,20 +39,27 @@ interface UkraineMapProps {
   onNotify: (msg: string) => void;
 }
 
-const customTileKey = (import.meta.env.VITE_MAPTILER_API_KEY as string | undefined)?.trim();
+const cartoApiKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
+const maptilerApiKey = (import.meta.env.VITE_MAPTILER_API_KEY as string | undefined)?.trim();
 
 const TILE_LAYERS: Record<MapLayerStyle, { url: string; attribution: string; label: string }> = {
-  clean: customTileKey
+  clean: cartoApiKey
     ? {
         label: 'Схема',
-        url: `https://api.maptiler.com/maps/positron/{z}/{x}/{y}.png?key=${customTileKey}`,
-        attribution: '&copy; MapTiler &copy; OpenStreetMap',
+        url: `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoApiKey)}`,
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
       }
-    : {
-        label: 'Схема',
-        url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-        attribution: '&copy; OpenStreetMap, HOT',
-      },
+    : maptilerApiKey
+      ? {
+          label: 'Схема',
+          url: `https://api.maptiler.com/maps/positron/{z}/{x}/{y}.png?key=${encodeURIComponent(maptilerApiKey)}`,
+          attribution: '&copy; MapTiler &copy; OpenStreetMap',
+        }
+      : {
+          label: 'Схема',
+          url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+          attribution: '&copy; OpenStreetMap, HOT',
+        },
   streets: {
     label: 'Вулиці',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
