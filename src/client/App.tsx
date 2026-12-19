@@ -14,6 +14,7 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
+  Table2,
   UserCheck,
   Users,
   X,
@@ -56,9 +57,15 @@ import { PointDetailsPanel } from './components/PointDetailsPanel.js';
 import { PointFormModal } from './components/PointFormModal.js';
 import { AccessModal } from './components/AccessModal.js';
 import { RoutePlannerPanel } from './components/RoutePlannerPanel.js';
+import { PointsTablePage } from './components/PointsTablePage.js';
 
-type MobileTab = 'map' | 'list' | 'route';
+type ActivePage = 'map' | 'table';
+type MobileTab = 'map' | 'table' | 'route';
 type DesktopLeftMode = 'list' | 'route';
+
+function readPageFromPathname(): ActivePage {
+  return window.location.pathname.startsWith('/table') ? 'table' : 'map';
+}
 
 function pointToRouteNode(point: ServicePointDto): RouteNode {
   return {
@@ -79,15 +86,39 @@ export function App() {
   const [colleagues, setColleagues] = useState<AuthorizedUserDto[]>([]);
   const [liveConnected, setLiveConnected] = useState(false);
 
-  // Navigation & layout
-  const [mobileTab, setMobileTab] = useState<MobileTab>('map');
+  // Page & Navigation state synced with URL (`/table` vs `/`)
+  const initialPage = readPageFromPathname();
+  const [activePage, setActivePage] = useState<ActivePage>(initialPage);
+  const [mobileTab, setMobileTab] = useState<MobileTab>(initialPage);
   const [desktopLeftMode, setDesktopLeftMode] = useState<DesktopLeftMode>('list');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const navigateToPage = useCallback((page: ActivePage) => {
+    const nextPath = page === 'table' ? '/table' : '/';
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setActivePage(page);
+    setMobileTab(page);
+    if (page === 'table') {
+      setIsPlacingPoint(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const p = readPageFromPathname();
+      setActivePage(p);
+      setMobileTab(p);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // Filters
   const [selectedMonth, setSelectedMonth] = useState<string | 'all'>(getCurrentYearMonth());
   const [selectedRegion, setSelectedRegion] = useState<string>('all');
-  const [assigneeFilter, setAssigneeFilter] = useState<string>('all'); // 'all' | 'mine' | 'unassigned' | email
+  const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | PointMonthState>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
@@ -257,9 +288,11 @@ export function App() {
 
       if (e.key === '/' && !isTyping) {
         e.preventDefault();
-        setSidebarOpen(true);
-        setDesktopLeftMode('list');
-        setTimeout(() => searchInputRef.current?.focus(), 20);
+        if (activePage === 'map') {
+          setSidebarOpen(true);
+          setDesktopLeftMode('list');
+          setTimeout(() => searchInputRef.current?.focus(), 20);
+        }
       } else if (e.key === 'Escape') {
         if (isPlacingPoint) setIsPlacingPoint(false);
         else if (showCreateModal || editingPoint) {
@@ -272,7 +305,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isPlacingPoint, showCreateModal, editingPoint, showAccessModal, selectedPointId]);
+  }, [activePage, isPlacingPoint, showCreateModal, editingPoint, showAccessModal, selectedPointId]);
 
   const regionCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -367,41 +400,45 @@ export function App() {
     return map;
   }, [routeStops]);
 
-  const handleSelectPoint = useCallback(
+  const handleSelectPointOnMap = useCallback(
     (pointId: string) => {
+      navigateToPage('map');
       setSelectedPointId(pointId);
-      setMobileTab('map');
       const found = points.find((p) => p.id === pointId);
       if (found) {
-        setFocusTarget((prev) => ({
-          lat: found.latitude,
-          lng: found.longitude,
-          zoom: 13,
-          seq: (prev?.seq ?? 0) + 1,
-        }));
+        setTimeout(() => {
+          setFocusTarget((prev) => ({
+            lat: found.latitude,
+            lng: found.longitude,
+            zoom: 14,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
+        }, 40);
       }
     },
-    [points],
+    [points, navigateToPage],
   );
 
   const handleRegionChange = (regionName: string) => {
     setSelectedRegion(regionName);
-    if (regionName === 'all') {
-      setFocusTarget((prev) => ({
-        lat: UKRAINE_CENTER.lat,
-        lng: UKRAINE_CENTER.lng,
-        zoom: UKRAINE_CENTER.zoom,
-        seq: (prev?.seq ?? 0) + 1,
-      }));
-    } else {
-      const center = UKRAINE_REGION_CENTERS.find((r) => r.name === regionName);
-      if (center) {
+    if (activePage === 'map') {
+      if (regionName === 'all') {
         setFocusTarget((prev) => ({
-          lat: center.lat,
-          lng: center.lng,
-          zoom: regionName === 'м. Київ' ? 11 : 8,
+          lat: UKRAINE_CENTER.lat,
+          lng: UKRAINE_CENTER.lng,
+          zoom: UKRAINE_CENTER.zoom,
           seq: (prev?.seq ?? 0) + 1,
         }));
+      } else {
+        const center = UKRAINE_REGION_CENTERS.find((r) => r.name === regionName);
+        if (center) {
+          setFocusTarget((prev) => ({
+            lat: center.lat,
+            lng: center.lng,
+            zoom: regionName === 'м. Київ' ? 11 : 8,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
+        }
       }
     }
   };
@@ -424,7 +461,7 @@ export function App() {
     [showToast],
   );
 
-  // Route Management Handlers
+  // Route Management
   const handleTogglePointInRoute = useCallback(
     (point: ServicePointDto) => {
       setRouteStops((prev) => {
@@ -467,7 +504,7 @@ export function App() {
       },
       () => {
         setGpsLoading(false);
-        showToast('Дозвольте доступ до GPS у налаштуваннях браузера');
+        showToast('Дозвольте доступ до GPS (потребує HTTPS або localhost)');
       },
       { enableHighAccuracy: true, timeout: 8000 },
     );
@@ -488,10 +525,14 @@ export function App() {
       ...(gpsOrigin ? [gpsOrigin] : []),
       ...sourcePoints.map(pointToRouteNode),
     ];
-    const { ordered } = nodes.length >= 3 ? optimizeRouteStops(nodes, { roundTrip }) : { ordered: nodes };
+    const { ordered } =
+      nodes.length >= 3 ? optimizeRouteStops(nodes, { roundTrip }) : { ordered: nodes };
     setRouteStops(ordered);
-    setFitRouteSeq((s) => s + 1);
-    showToast(`Маршрут побудовано (${sourcePoints.length} об’єктів)`);
+    navigateToPage('map');
+    setDesktopLeftMode('route');
+    setSidebarOpen(true);
+    setTimeout(() => setFitRouteSeq((s) => s + 1), 80);
+    showToast(`Оптимальний маршрут побудовано (${sourcePoints.length} об’єктів)`);
   };
 
   const handleMoveRouteStop = (index: number, direction: -1 | 1) => {
@@ -506,8 +547,7 @@ export function App() {
     });
   };
 
-  async function handleInlineQuickComplete(e: React.MouseEvent, point: ServicePointDto) {
-    e.stopPropagation();
+  async function completeSinglePointMaintenance(point: ServicePointDto) {
     if (!token) return;
     const activeYm = selectedMonth === 'all' ? getCurrentYearMonth() : selectedMonth;
     const plannedEvt = point.events.find(
@@ -547,249 +587,26 @@ export function App() {
   const currentYm = getCurrentYearMonth();
   const myTotalCount = session.email ? (colleagueCounts.byEmail.get(session.email) ?? 0) : 0;
 
-  // Shared Registry List UI (used in Desktop Left Panel AND Mobile Full-height Sheet)
-  const renderRegistryContent = () => (
-    <div className="flex flex-col h-full bg-white overflow-hidden">
-      <div className="p-3.5 border-b border-[#ecece8] space-y-2.5">
-        {/* Search */}
-        <div className="relative flex items-center">
-          <Search className="w-3.5 h-3.5 text-[#8a8b87] absolute left-3 pointer-events-none" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Пошук об’єкта, адреси, інженера..."
-            className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] pl-8 pr-9 py-2 text-sm sm:text-xs text-[#111111] placeholder:text-[#8a8b87] focus:outline-none transition"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 text-[#8a8b87] hover:text-[#111111] cursor-pointer p-0.5"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Region + Colleague Workload Filter */}
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            value={selectedRegion}
-            onChange={(e) => handleRegionChange(e.target.value)}
-            className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] px-2.5 py-2 text-xs font-medium text-[#111111] focus:outline-none truncate cursor-pointer"
-          >
-            <option value="all">Вся Україна ({points.length})</option>
-            {UKRAINE_REGIONS.map((reg) => {
-              const cnt = regionCounts.get(reg) ?? 0;
-              return (
-                <option key={reg} value={reg}>
-                  {reg} {cnt > 0 ? `(${cnt})` : ''}
-                </option>
-              );
-            })}
-          </select>
-
-          <select
-            value={assigneeFilter}
-            onChange={(e) => setAssigneeFilter(e.target.value)}
-            className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] px-2.5 py-2 text-xs font-medium text-[#111111] focus:outline-none truncate cursor-pointer"
-          >
-            <option value="all">Усі колеги</option>
-            <option value="mine">Мої об’єкти ({myTotalCount})</option>
-            <option value="unassigned">Не закріплені ({colleagueCounts.unassigned})</option>
-            {colleagues.map((c) => (
-              <option key={c.id} value={c.email}>
-                {c.displayName.split('—')[0]?.trim()} ({colleagueCounts.byEmail.get(c.email) ?? 0})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Status Filter Tabs */}
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#f4f4f1] text-[11px]">
-          {(
-            [
-              { id: 'all', label: 'Усі', count: monthStats.total },
-              { id: 'planned', label: 'План', count: monthStats.planned },
-              { id: 'completed', label: 'Готово', count: monthStats.completed },
-              { id: 'none', label: 'Без ТО', count: monthStats.none },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`rounded-lg py-1.5 px-1 font-medium transition flex items-center justify-center gap-1 cursor-pointer touch-manipulation ${
-                statusFilter === tab.id
-                  ? 'bg-white text-[#111111] shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
-                  : 'text-[#666666] hover:text-[#111111]'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span className="text-[10px] text-[#8a8b87] font-mono-num">{tab.count}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Object Cards */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[#f0f0ec]">
-        {filteredPoints.length === 0 ? (
-          <div className="py-12 px-6 text-center">
-            <p className="text-xs font-medium text-[#4a4b48] mb-1">Об’єктів за фільтром немає</p>
-            <p className="text-[11px] text-[#8a8b87]">
-              Змініть фільтр відповідального інженера, область або місяць.
-            </p>
-          </div>
-        ) : (
-          filteredPoints.map((p) => {
-            const state = getPointStateForMonth(p, selectedMonth);
-            const isSelected = p.id === selectedPointId;
-            const routeNum = routeOrderByPointId.get(p.id) ?? null;
-            const monthEvents =
-              selectedMonth === 'all'
-                ? p.events
-                : p.events.filter((e) => e.serviceMonth === selectedMonth);
-            const doneEvt = monthEvents.find((e) => e.status === 'completed');
-            const plannedEvt = monthEvents.find((e) => e.status === 'planned');
-            const isMine = Boolean(session.email && p.assignedToEmail === session.email);
-
-            return (
-              <div
-                key={p.id}
-                onClick={() => handleSelectPoint(p.id)}
-                className={`relative px-4 py-3.5 transition cursor-pointer touch-manipulation ${
-                  isSelected ? 'bg-[#faf9f2]' : 'hover:bg-[#f9f9f7] active:bg-[#f3f3ef]'
-                }`}
-              >
-                {isSelected && (
-                  <span className="absolute left-0 top-0 bottom-0 w-1 bg-[#fdd746]" />
-                )}
-
-                <div className="flex items-start justify-between gap-2">
-                  <div className="text-[13px] font-semibold text-[#111111] leading-snug">
-                    {p.title}
-                  </div>
-                  <span
-                    className={`shrink-0 mt-1 w-2.5 h-2.5 rounded-full ${
-                      state === 'completed'
-                        ? 'bg-[#15803d]'
-                        : state === 'planned'
-                          ? 'bg-[#fdd746] border border-[#111111]'
-                          : 'bg-[#262726]'
-                    }`}
-                  />
-                </div>
-
-                <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#666666]">
-                  <MapPin className="w-3 h-3 text-[#999994] shrink-0" />
-                  <span className="truncate">
-                    {p.region}
-                    {p.address ? ` · ${p.address}` : ''}
-                  </span>
-                </div>
-
-                {/* Responsible Colleague Badge */}
-                <div className="mt-1.5 flex items-center gap-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium truncate max-w-[210px] ${
-                      isMine
-                        ? 'bg-[#fef7d6] text-[#5e4900]'
-                        : p.assignedToName
-                          ? 'bg-[#f2f2ef] text-[#4a4b48]'
-                          : 'bg-[#f8f8f6] text-[#999994]'
-                    }`}
-                  >
-                    <UserCheck className="w-2.5 h-2.5 shrink-0" />
-                    <span className="truncate">
-                      {p.assignedToName
-                        ? p.assignedToName.split('—')[0]?.trim()
-                        : 'Не закріплено'}
-                    </span>
-                  </span>
-
-                  {p.comments.length > 0 && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] text-[#767773] font-mono-num">
-                      <MessageSquare className="w-3 h-3" />
-                      {p.comments.length}
-                    </span>
-                  )}
-                </div>
-
-                {/* Always-accessible Mobile & Desktop Quick Action Row */}
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0 text-[11px]">
-                    {state === 'completed' && doneEvt ? (
-                      <span className="text-[#15803d] font-medium truncate block">
-                        ✓ {doneEvt.performedByName?.split('—')[0]?.trim() ?? doneEvt.performedByEmail}
-                      </span>
-                    ) : state === 'planned' && plannedEvt ? (
-                      <span className="text-[#8a6d00] font-medium truncate block">
-                        План: {formatDateUk(plannedEvt.scheduledDate)}
-                      </span>
-                    ) : (
-                      <span className="text-[#8a8b87]">Без ТО за період</span>
-                    )}
-                  </div>
-
-                  <div
-                    className="flex items-center gap-1.5 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePointInRoute(p)}
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer touch-manipulation ${
-                        routeNum !== null
-                          ? 'bg-[#131515] text-[#fdd746]'
-                          : 'bg-[#f2f2ef] hover:bg-[#e4e4df] text-[#111111]'
-                      }`}
-                    >
-                      <Navigation className="w-2.5 h-2.5" />
-                      {routeNum !== null ? `#${routeNum}` : '+ Маршрут'}
-                    </button>
-
-                    {state !== 'completed' && (
-                      <button
-                        type="button"
-                        onClick={(e) => void handleInlineQuickComplete(e, p)}
-                        title="Відмітити ТО виконаним"
-                        className="inline-flex items-center gap-1 rounded-full bg-[#fdd746] hover:bg-[#f4ca25] text-[#111111] px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer touch-manipulation"
-                      >
-                        <Check className="w-3 h-3" />
-                        ТО
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-    </div>
-  );
-
   return (
     <div className="h-[100dvh] flex flex-col bg-[#f6f6f4] text-[#111111] overflow-hidden">
-      {/* Top Bar: Mobile-compact + Desktop Command Bar */}
+      {/* Top Bar: Brand + Page Switcher (Карта / Таблиця) + Month Stepper + Actions */}
       <header className="h-13 sm:h-14 border-b border-[#e3e3df] bg-white px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30">
-        {/* Left: Brand & Desktop Sidebar Toggle */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen((v) => !v)}
-            title={sidebarOpen ? 'Сховати панель' : 'Показати панель'}
-            className="p-1.5 rounded-lg text-[#5e5f5c] hover:text-[#111111] hover:bg-[#f2f2ef] transition cursor-pointer hidden md:inline-flex"
-          >
-            {sidebarOpen ? (
-              <PanelLeftClose className="w-4 h-4" />
-            ) : (
-              <PanelLeftOpen className="w-4 h-4" />
-            )}
-          </button>
+        {/* Left: Brand & Desktop Page Switcher */}
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          {activePage === 'map' && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={sidebarOpen ? 'Сховати бічну панель' : 'Показати бічну панель'}
+              className="p-1.5 rounded-lg text-[#5e5f5c] hover:text-[#111111] hover:bg-[#f2f2ef] transition cursor-pointer hidden md:inline-flex"
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4" />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4" />
+              )}
+            </button>
+          )}
 
           <img
             src="/brand/yavir-logo-dark.png"
@@ -803,9 +620,37 @@ export function App() {
               liveConnected ? 'bg-[#15803d]' : 'bg-[#b45309]'
             }`}
           />
+
+          {/* Primary Desktop Page Switcher: Карта vs Таблиця */}
+          <div className="hidden md:inline-flex items-center rounded-full bg-[#f2f2ef] p-0.5 ml-1">
+            <button
+              type="button"
+              onClick={() => navigateToPage('map')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                activePage === 'map'
+                  ? 'bg-white text-[#111111] shadow-xs'
+                  : 'text-[#666666] hover:text-[#111111]'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              Карта
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToPage('table')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                activePage === 'table'
+                  ? 'bg-white text-[#111111] shadow-xs'
+                  : 'text-[#666666] hover:text-[#111111]'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              Таблиця ({points.length})
+            </button>
+          </div>
         </div>
 
-        {/* Center: Tactile Month Stepper */}
+        {/* Center: Tactile Month Stepper + "Мої" Quick Toggle */}
         <div className="flex items-center gap-1.5">
           <div className="inline-flex items-center rounded-full bg-[#f4f4f1] border border-[#e3e3df] p-0.5">
             <button
@@ -843,7 +688,6 @@ export function App() {
             </button>
           </div>
 
-          {/* 1-Tap "Мої" filter chip (super convenient on mobile & desktop!) */}
           <button
             type="button"
             onClick={() =>
@@ -866,7 +710,12 @@ export function App() {
             type="button"
             onClick={() => {
               setSelectedPointId(null);
-              setIsPlacingPoint((v) => !v);
+              if (activePage === 'table') {
+                setPickedCoords(null);
+                setShowCreateModal(true);
+              } else {
+                setIsPlacingPoint((v) => !v);
+              }
             }}
             className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
               isPlacingPoint
@@ -897,7 +746,6 @@ export function App() {
           </button>
         </div>
 
-        {/* Mobile SignOut quick icon */}
         <button
           type="button"
           onClick={() => void signOutCurrentUser()}
@@ -910,171 +758,472 @@ export function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Desktop Left Panel: Switchable between Об'єкти & Маршрут */}
-        {sidebarOpen && (
-          <aside className="w-[360px] shrink-0 border-r border-[#e3e3df] bg-white hidden md:flex flex-col overflow-hidden z-20">
-            <div className="px-3.5 pt-3 pb-1 bg-white">
-              <div className="grid grid-cols-2 p-1 rounded-full bg-[#f2f2ef]">
-                <button
-                  type="button"
-                  onClick={() => setDesktopLeftMode('list')}
-                  className={`rounded-full py-1.5 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                    desktopLeftMode === 'list'
-                      ? 'bg-white text-[#111111] shadow-xs'
-                      : 'text-[#666666] hover:text-[#111111]'
-                  }`}
-                >
-                  <List className="w-3.5 h-3.5" />
-                  Об’єкти ({filteredPoints.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDesktopLeftMode('route')}
-                  className={`rounded-full py-1.5 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                    desktopLeftMode === 'route'
-                      ? 'bg-white text-[#111111] shadow-xs'
-                      : 'text-[#666666] hover:text-[#111111]'
-                  }`}
-                >
-                  <Navigation className="w-3.5 h-3.5" />
-                  Маршрут ({routeStops.length})
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-hidden">
-              {desktopLeftMode === 'list' ? (
-                renderRegistryContent()
-              ) : (
-                <RoutePlannerPanel
-                  stops={routeStops}
-                  computedRoute={computedRoute}
-                  calculating={routeCalculating}
-                  roundTrip={roundTrip}
-                  gpsActive={routeStops.some((s) => s.isOrigin)}
-                  gpsLoading={gpsLoading}
-                  myPendingCount={myPendingPoints.length}
-                  filteredPendingCount={filteredPendingPoints.length}
-                  onToggleRoundTrip={() => setRoundTrip((v) => !v)}
-                  onToggleGpsOrigin={handleToggleGpsOrigin}
-                  onOptimizeOrder={handleOptimizeRoute}
-                  onMoveStop={handleMoveRouteStop}
-                  onRemoveStop={(id) =>
-                    setRouteStops((prev) => prev.filter((s) => s.id !== id))
-                  }
-                  onClearRoute={() => setRouteStops([])}
-                  onFillMyPending={() => handleFillRouteWithPoints(myPendingPoints)}
-                  onFillFilteredPending={() =>
-                    handleFillRouteWithPoints(filteredPendingPoints)
-                  }
-                  onFocusStop={(node) => {
-                    if (node.pointId) setSelectedPointId(node.pointId);
-                    setFocusTarget((prev) => ({
-                      lat: node.lat,
-                      lng: node.lng,
-                      zoom: 14,
-                      seq: (prev?.seq ?? 0) + 1,
-                    }));
-                  }}
-                  onFitRouteBounds={() => setFitRouteSeq((s) => s + 1)}
-                />
-              )}
-            </div>
-          </aside>
+        {toastMessage && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1500] max-w-[90vw] rounded-full bg-[#131515] text-white px-4 py-2 text-xs font-medium shadow-xl flex items-center gap-2 pointer-events-none">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#fdd746] shrink-0" />
+            <span className="truncate">{toastMessage}</span>
+          </div>
         )}
 
-        {/* Map Canvas (Always mounted so pan/zoom & tiles stay instant) */}
-        <main className="flex-1 relative">
-          {toastMessage && (
-            <div className="absolute top-15 left-1/2 -translate-x-1/2 z-[1300] max-w-[90vw] rounded-full bg-[#131515] text-white px-4 py-2 text-xs font-medium shadow-xl flex items-center gap-2 pointer-events-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#fdd746] shrink-0" />
-              <span className="truncate">{toastMessage}</span>
-            </div>
-          )}
-
-          {/* Mobile Floating Action Button (+ Новий об'єкт) on Map */}
-          {mobileTab === 'map' && !selectedPoint && !isPlacingPoint && (
-            <button
-              type="button"
-              onClick={() => setIsPlacingPoint(true)}
-              className="md:hidden absolute bottom-4 left-3.5 z-[960] inline-flex items-center gap-1.5 rounded-full bg-[#fdd746] active:bg-[#f4ca25] text-[#111111] border border-[#111111]/15 shadow-[0_8px_24px_rgba(17,17,17,0.22)] px-4 py-3 text-xs font-bold touch-manipulation"
-            >
-              <Plus className="w-4 h-4" />
-              Додати об’єкт
-            </button>
-          )}
-
-          <UkraineMap
-            points={filteredPoints}
-            selectedPointId={selectedPointId}
+        {activePage === 'table' && mobileTab !== 'route' ? (
+          /* ================= PAGE 2: TABLE MANAGEMENT VIEW (`/table`) ================= */
+          <PointsTablePage
+            points={points}
+            colleagues={colleagues}
+            currentUserEmail={session.email}
             selectedMonth={selectedMonth}
-            isPlacingPoint={isPlacingPoint}
-            routeStops={routeStops}
-            computedRoute={computedRoute}
-            fitRouteSeq={fitRouteSeq}
-            focusTarget={focusTarget}
-            onSelectPoint={handleSelectPoint}
-            onMapPickCoordinates={handleMapPickCoordinates}
-            onCancelPlacing={() => setIsPlacingPoint(false)}
-            onNotify={showToast}
+            selectedRegion={selectedRegion}
+            assigneeFilter={assigneeFilter}
+            statusFilter={statusFilter}
+            searchQuery={searchQuery}
+            selectedPointId={selectedPointId}
+            routeOrderByPointId={routeOrderByPointId}
+            onSearchChange={setSearchQuery}
+            onRegionChange={setSelectedRegion}
+            onAssigneeFilterChange={setAssigneeFilter}
+            onStatusFilterChange={setStatusFilter}
+            onOpenCreateModal={() => {
+              setPickedCoords(null);
+              setShowCreateModal(true);
+            }}
+            onQuickCreatePoint={async (input) => {
+              await api.createPoint(token, input);
+              await loadWorkspaceData(token);
+              showToast(`Додано: ${input.title}`);
+            }}
+            onOpenPointDrawer={(pointId) => setSelectedPointId(pointId)}
+            onJumpToMapPoint={(pointId) => handleSelectPointOnMap(pointId)}
+            onEditPoint={(pt) => setEditingPoint(pt)}
+            onDeletePoints={async (ids) => {
+              await Promise.all(ids.map((id) => api.deletePoint(token, id)));
+              if (selectedPointId && ids.includes(selectedPointId)) {
+                setSelectedPointId(null);
+              }
+              await loadWorkspaceData(token);
+              showToast(`Видалено об’єктів: ${ids.length}`);
+            }}
+            onAssignColleagueBulk={async (ids, email, displayName) => {
+              await Promise.all(
+                ids.map((id) =>
+                  api.updatePoint(token, id, {
+                    assignedToEmail: email,
+                    assignedToName: displayName,
+                  }),
+                ),
+              );
+              await loadWorkspaceData(token);
+              showToast(
+                displayName
+                  ? `Закріплено за: ${displayName.split('—')[0]?.trim()}`
+                  : 'Відповідального знято',
+              );
+            }}
+            onQuickCompleteBulk={async (ids) => {
+              const activeYm = selectedMonth === 'all' ? getCurrentYearMonth() : selectedMonth;
+              const byId = new Map(points.map((p) => [p.id, p]));
+              await Promise.all(
+                ids.map(async (id) => {
+                  const pt = byId.get(id);
+                  if (!pt) return;
+                  const planned = pt.events.find(
+                    (e) => e.serviceMonth === activeYm && e.status === 'planned',
+                  );
+                  if (planned) {
+                    await api.updateEvent(token, planned.id, { status: 'completed' });
+                  } else if (
+                    !pt.events.some(
+                      (e) => e.serviceMonth === activeYm && e.status === 'completed',
+                    )
+                  ) {
+                    await api.createEvent(token, pt.id, {
+                      title: `Планове ТО (${formatServiceMonth(activeYm)})`,
+                      serviceMonth: activeYm,
+                      scheduledDate: new Date().toISOString().slice(0, 10),
+                      status: 'completed',
+                      notes: '',
+                    });
+                  }
+                }),
+              );
+              await loadWorkspaceData(token);
+              showToast(`Відмічено ТО для об’єктів: ${ids.length}`);
+            }}
+            onToggleSingleComplete={completeSinglePointMaintenance}
+            onToggleInRoute={handleTogglePointInRoute}
+            onBuildRouteFromPoints={handleFillRouteWithPoints}
           />
+        ) : (
+          /* ================= PAGE 1: INTERACTIVE MAP VIEW (`/`) ================= */
+          <>
+            {/* Desktop Left Panel: Switchable between Об'єкти & Маршрут */}
+            {sidebarOpen && (
+              <aside className="w-[360px] shrink-0 border-r border-[#e3e3df] bg-white hidden md:flex flex-col overflow-hidden z-20">
+                <div className="px-3.5 pt-3 pb-1 bg-white">
+                  <div className="grid grid-cols-2 p-1 rounded-full bg-[#f2f2ef]">
+                    <button
+                      type="button"
+                      onClick={() => setDesktopLeftMode('list')}
+                      className={`rounded-full py-1.5 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        desktopLeftMode === 'list'
+                          ? 'bg-white text-[#111111] shadow-xs'
+                          : 'text-[#666666] hover:text-[#111111]'
+                      }`}
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      Список ({filteredPoints.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDesktopLeftMode('route')}
+                      className={`rounded-full py-1.5 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        desktopLeftMode === 'route'
+                          ? 'bg-white text-[#111111] shadow-xs'
+                          : 'text-[#666666] hover:text-[#111111]'
+                      }`}
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      Маршрут ({routeStops.length})
+                    </button>
+                  </div>
+                </div>
 
-          {/* Mobile Full-Height Registry Sheet */}
-          {mobileTab === 'list' && (
-            <div className="md:hidden absolute inset-0 z-[1150] bg-white flex flex-col">
-              {renderRegistryContent()}
-            </div>
-          )}
+                <div className="flex-1 overflow-hidden">
+                  {desktopLeftMode === 'list' ? (
+                    <div className="flex flex-col h-full bg-white overflow-hidden">
+                      <div className="p-3.5 border-b border-[#ecece8] space-y-2.5">
+                        <div className="relative flex items-center">
+                          <Search className="w-3.5 h-3.5 text-[#8a8b87] absolute left-3 pointer-events-none" />
+                          <input
+                            ref={searchInputRef}
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Пошук об’єкта, адреси, інженера..."
+                            className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] pl-8 pr-9 py-2 text-xs text-[#111111] placeholder:text-[#8a8b87] focus:outline-none transition"
+                          />
+                          {searchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setSearchQuery('')}
+                              className="absolute right-2.5 text-[#8a8b87] hover:text-[#111111] cursor-pointer p-0.5"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
 
-          {/* Mobile Full-Height Route Planner Sheet */}
-          {mobileTab === 'route' && (
-            <div className="md:hidden absolute inset-0 z-[1150] bg-white flex flex-col">
-              <RoutePlannerPanel
-                stops={routeStops}
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={selectedRegion}
+                            onChange={(e) => handleRegionChange(e.target.value)}
+                            className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] px-2.5 py-2 text-xs font-medium text-[#111111] focus:outline-none truncate cursor-pointer"
+                          >
+                            <option value="all">Вся Україна ({points.length})</option>
+                            {UKRAINE_REGIONS.map((reg) => {
+                              const cnt = regionCounts.get(reg) ?? 0;
+                              return (
+                                <option key={reg} value={reg}>
+                                  {reg} {cnt > 0 ? `(${cnt})` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+
+                          <select
+                            value={assigneeFilter}
+                            onChange={(e) => setAssigneeFilter(e.target.value)}
+                            className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] px-2.5 py-2 text-xs font-medium text-[#111111] focus:outline-none truncate cursor-pointer"
+                          >
+                            <option value="all">Усі колеги</option>
+                            <option value="mine">Мої об’єкти ({myTotalCount})</option>
+                            <option value="unassigned">
+                              Не закріплені ({colleagueCounts.unassigned})
+                            </option>
+                            {colleagues.map((c) => (
+                              <option key={c.id} value={c.email}>
+                                {c.displayName.split('—')[0]?.trim()} (
+                                {colleagueCounts.byEmail.get(c.email) ?? 0})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#f4f4f1] text-[11px]">
+                          {(
+                            [
+                              { id: 'all', label: 'Усі', count: monthStats.total },
+                              { id: 'planned', label: 'План', count: monthStats.planned },
+                              { id: 'completed', label: 'Готово', count: monthStats.completed },
+                              { id: 'none', label: 'Без ТО', count: monthStats.none },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setStatusFilter(tab.id)}
+                              className={`rounded-lg py-1.5 px-1 font-medium transition flex items-center justify-center gap-1 cursor-pointer ${
+                                statusFilter === tab.id
+                                  ? 'bg-white text-[#111111] shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                                  : 'text-[#666666] hover:text-[#111111]'
+                              }`}
+                            >
+                              <span>{tab.label}</span>
+                              <span className="text-[10px] text-[#8a8b87] font-mono-num">
+                                {tab.count}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto divide-y divide-[#f0f0ec]">
+                        {filteredPoints.length === 0 ? (
+                          <div className="py-12 px-6 text-center">
+                            <p className="text-xs font-medium text-[#4a4b48] mb-1">
+                              Об’єктів за фільтром немає
+                            </p>
+                          </div>
+                        ) : (
+                          filteredPoints.map((p) => {
+                            const state = getPointStateForMonth(p, selectedMonth);
+                            const isSelected = p.id === selectedPointId;
+                            const routeNum = routeOrderByPointId.get(p.id) ?? null;
+                            const monthEvents =
+                              selectedMonth === 'all'
+                                ? p.events
+                                : p.events.filter((e) => e.serviceMonth === selectedMonth);
+                            const doneEvt = monthEvents.find((e) => e.status === 'completed');
+                            const plannedEvt = monthEvents.find((e) => e.status === 'planned');
+                            const isMine = Boolean(
+                              session.email && p.assignedToEmail === session.email,
+                            );
+
+                            return (
+                              <div
+                                key={p.id}
+                                onClick={() => handleSelectPointOnMap(p.id)}
+                                className={`relative px-4 py-3.5 transition cursor-pointer ${
+                                  isSelected ? 'bg-[#faf9f2]' : 'hover:bg-[#f9f9f7]'
+                                }`}
+                              >
+                                {isSelected && (
+                                  <span className="absolute left-0 top-0 bottom-0 w-1 bg-[#fdd746]" />
+                                )}
+
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="text-[13px] font-semibold text-[#111111] leading-snug">
+                                    {p.title}
+                                  </div>
+                                  <span
+                                    className={`shrink-0 mt-1 w-2.5 h-2.5 rounded-full ${
+                                      state === 'completed'
+                                        ? 'bg-[#15803d]'
+                                        : state === 'planned'
+                                          ? 'bg-[#fdd746] border border-[#111111]'
+                                          : 'bg-[#262726]'
+                                    }`}
+                                  />
+                                </div>
+
+                                <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#666666]">
+                                  <MapPin className="w-3 h-3 text-[#999994] shrink-0" />
+                                  <span className="truncate">
+                                    {p.region}
+                                    {p.address ? ` · ${p.address}` : ''}
+                                  </span>
+                                </div>
+
+                                <div className="mt-1.5 flex items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium truncate max-w-[210px] ${
+                                      isMine
+                                        ? 'bg-[#fef7d6] text-[#5e4900]'
+                                        : p.assignedToName
+                                          ? 'bg-[#f2f2ef] text-[#4a4b48]'
+                                          : 'bg-[#f8f8f6] text-[#999994]'
+                                    }`}
+                                  >
+                                    <UserCheck className="w-2.5 h-2.5 shrink-0" />
+                                    <span className="truncate">
+                                      {p.assignedToName
+                                        ? p.assignedToName.split('—')[0]?.trim()
+                                        : 'Не закріплено'}
+                                    </span>
+                                  </span>
+
+                                  {p.comments.length > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] text-[#767773] font-mono-num">
+                                      <MessageSquare className="w-3 h-3" />
+                                      {p.comments.length}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="mt-2.5 flex items-center justify-between gap-2">
+                                  <div className="min-w-0 text-[11px]">
+                                    {state === 'completed' && doneEvt ? (
+                                      <span className="text-[#15803d] font-medium truncate block">
+                                        ✓{' '}
+                                        {doneEvt.performedByName?.split('—')[0]?.trim() ??
+                                          doneEvt.performedByEmail}
+                                      </span>
+                                    ) : state === 'planned' && plannedEvt ? (
+                                      <span className="text-[#8a6d00] font-medium truncate block">
+                                        План: {formatDateUk(plannedEvt.scheduledDate)}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[#8a8b87]">Без ТО за період</span>
+                                    )}
+                                  </div>
+
+                                  <div
+                                    className="flex items-center gap-1.5 shrink-0"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTogglePointInRoute(p)}
+                                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                                        routeNum !== null
+                                          ? 'bg-[#131515] text-[#fdd746]'
+                                          : 'bg-[#f2f2ef] hover:bg-[#e4e4df] text-[#111111]'
+                                      }`}
+                                    >
+                                      <Navigation className="w-2.5 h-2.5" />
+                                      {routeNum !== null ? `#${routeNum}` : '+ Маршрут'}
+                                    </button>
+
+                                    {state !== 'completed' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void completeSinglePointMaintenance(p)}
+                                        className="inline-flex items-center gap-1 rounded-full bg-[#fdd746] hover:bg-[#f4ca25] text-[#111111] px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer"
+                                      >
+                                        <Check className="w-3 h-3" />
+                                        ТО
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <RoutePlannerPanel
+                      stops={routeStops}
+                      computedRoute={computedRoute}
+                      calculating={routeCalculating}
+                      roundTrip={roundTrip}
+                      gpsActive={routeStops.some((s) => s.isOrigin)}
+                      gpsLoading={gpsLoading}
+                      myPendingCount={myPendingPoints.length}
+                      filteredPendingCount={filteredPendingPoints.length}
+                      onToggleRoundTrip={() => setRoundTrip((v) => !v)}
+                      onToggleGpsOrigin={handleToggleGpsOrigin}
+                      onOptimizeOrder={handleOptimizeRoute}
+                      onMoveStop={handleMoveRouteStop}
+                      onRemoveStop={(id) =>
+                        setRouteStops((prev) => prev.filter((s) => s.id !== id))
+                      }
+                      onClearRoute={() => setRouteStops([])}
+                      onFillMyPending={() => handleFillRouteWithPoints(myPendingPoints)}
+                      onFillFilteredPending={() =>
+                        handleFillRouteWithPoints(filteredPendingPoints)
+                      }
+                      onFocusStop={(node) => {
+                        if (node.pointId) setSelectedPointId(node.pointId);
+                        setFocusTarget((prev) => ({
+                          lat: node.lat,
+                          lng: node.lng,
+                          zoom: 14,
+                          seq: (prev?.seq ?? 0) + 1,
+                        }));
+                      }}
+                      onFitRouteBounds={() => setFitRouteSeq((s) => s + 1)}
+                    />
+                  )}
+                </div>
+              </aside>
+            )}
+
+            {/* Map Canvas */}
+            <main className="flex-1 relative">
+              {mobileTab === 'map' && !selectedPoint && !isPlacingPoint && (
+                <button
+                  type="button"
+                  onClick={() => setIsPlacingPoint(true)}
+                  className="md:hidden absolute bottom-4 left-3.5 z-[960] inline-flex items-center gap-1.5 rounded-full bg-[#fdd746] active:bg-[#f4ca25] text-[#111111] border border-[#111111]/15 shadow-[0_8px_24px_rgba(17,17,17,0.22)] px-4 py-3 text-xs font-bold touch-manipulation"
+                >
+                  <Plus className="w-4 h-4" />
+                  Додати об’єкт
+                </button>
+              )}
+
+              <UkraineMap
+                points={filteredPoints}
+                selectedPointId={selectedPointId}
+                selectedMonth={selectedMonth}
+                isPlacingPoint={isPlacingPoint}
+                routeStops={routeStops}
                 computedRoute={computedRoute}
-                calculating={routeCalculating}
-                roundTrip={roundTrip}
-                gpsActive={routeStops.some((s) => s.isOrigin)}
-                gpsLoading={gpsLoading}
-                myPendingCount={myPendingPoints.length}
-                filteredPendingCount={filteredPendingPoints.length}
-                onToggleRoundTrip={() => setRoundTrip((v) => !v)}
-                onToggleGpsOrigin={handleToggleGpsOrigin}
-                onOptimizeOrder={handleOptimizeRoute}
-                onMoveStop={handleMoveRouteStop}
-                onRemoveStop={(id) =>
-                  setRouteStops((prev) => prev.filter((s) => s.id !== id))
-                }
-                onClearRoute={() => setRouteStops([])}
-                onFillMyPending={() => {
-                  handleFillRouteWithPoints(myPendingPoints);
-                  setMobileTab('map');
-                }}
-                onFillFilteredPending={() => {
-                  handleFillRouteWithPoints(filteredPendingPoints);
-                  setMobileTab('map');
-                }}
-                onFocusStop={(node) => {
-                  setMobileTab('map');
-                  if (node.pointId) setSelectedPointId(node.pointId);
-                  setFocusTarget((prev) => ({
-                    lat: node.lat,
-                    lng: node.lng,
-                    zoom: 14,
-                    seq: (prev?.seq ?? 0) + 1,
-                  }));
-                }}
-                onFitRouteBounds={() => {
-                  setMobileTab('map');
-                  setTimeout(() => setFitRouteSeq((s) => s + 1), 60);
-                }}
+                fitRouteSeq={fitRouteSeq}
+                focusTarget={focusTarget}
+                onSelectPoint={handleSelectPointOnMap}
+                onMapPickCoordinates={handleMapPickCoordinates}
+                onCancelPlacing={() => setIsPlacingPoint(false)}
+                onNotify={showToast}
               />
-            </div>
-          )}
-        </main>
 
-        {/* Object Passport: Right Drawer on Desktop, Tactile Bottom Sheet on Mobile */}
-        {selectedPoint && (mobileTab === 'map' || window.innerWidth >= 768) && (
+              {/* Mobile Route Planner Sheet */}
+              {mobileTab === 'route' && (
+                <div className="md:hidden absolute inset-0 z-[1150] bg-white flex flex-col">
+                  <RoutePlannerPanel
+                    stops={routeStops}
+                    computedRoute={computedRoute}
+                    calculating={routeCalculating}
+                    roundTrip={roundTrip}
+                    gpsActive={routeStops.some((s) => s.isOrigin)}
+                    gpsLoading={gpsLoading}
+                    myPendingCount={myPendingPoints.length}
+                    filteredPendingCount={filteredPendingPoints.length}
+                    onToggleRoundTrip={() => setRoundTrip((v) => !v)}
+                    onToggleGpsOrigin={handleToggleGpsOrigin}
+                    onOptimizeOrder={handleOptimizeRoute}
+                    onMoveStop={handleMoveRouteStop}
+                    onRemoveStop={(id) =>
+                      setRouteStops((prev) => prev.filter((s) => s.id !== id))
+                    }
+                    onClearRoute={() => setRouteStops([])}
+                    onFillMyPending={() => handleFillRouteWithPoints(myPendingPoints)}
+                    onFillFilteredPending={() =>
+                      handleFillRouteWithPoints(filteredPendingPoints)
+                    }
+                    onFocusStop={(node) => {
+                      navigateToPage('map');
+                      if (node.pointId) setSelectedPointId(node.pointId);
+                      setFocusTarget((prev) => ({
+                        lat: node.lat,
+                        lng: node.lng,
+                        zoom: 14,
+                        seq: (prev?.seq ?? 0) + 1,
+                      }));
+                    }}
+                    onFitRouteBounds={() => {
+                      navigateToPage('map');
+                      setTimeout(() => setFitRouteSeq((s) => s + 1), 60);
+                    }}
+                  />
+                </div>
+              )}
+            </main>
+          </>
+        )}
+
+        {/* Object Passport Drawer (Works on BOTH Map page AND Table page!) */}
+        {selectedPoint && mobileTab !== 'route' && (
           <PointDetailsPanel
             point={selectedPoint}
             selectedMonth={selectedMonth}
@@ -1135,12 +1284,12 @@ export function App() {
         )}
       </div>
 
-      {/* Mobile Native-Feel Bottom Navigation Bar */}
+      {/* Mobile Bottom Navigation Bar: Карта | Таблиця | Маршрут | Команда */}
       <nav className="md:hidden shrink-0 border-t border-[#e3e3df] bg-white pb-[env(safe-area-inset-bottom)] z-[1250]">
         <div className="h-14 grid grid-cols-4">
           <button
             type="button"
-            onClick={() => setMobileTab('map')}
+            onClick={() => navigateToPage('map')}
             className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition touch-manipulation ${
               mobileTab === 'map' ? 'text-[#111111] font-semibold' : 'text-[#767773]'
             }`}
@@ -1159,20 +1308,20 @@ export function App() {
             type="button"
             onClick={() => {
               setSelectedPointId(null);
-              setMobileTab('list');
+              navigateToPage('table');
             }}
             className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition touch-manipulation ${
-              mobileTab === 'list' ? 'text-[#111111] font-semibold' : 'text-[#767773]'
+              mobileTab === 'table' ? 'text-[#111111] font-semibold' : 'text-[#767773]'
             }`}
           >
             <span
-              className={`px-3 py-0.5 rounded-full relative ${
-                mobileTab === 'list' ? 'bg-[#fdd746]' : ''
+              className={`px-3 py-0.5 rounded-full ${
+                mobileTab === 'table' ? 'bg-[#fdd746]' : ''
               }`}
             >
-              <List className="w-4 h-4" />
+              <Table2 className="w-4 h-4" />
             </span>
-            <span>Об’єкти ({filteredPoints.length})</span>
+            <span>Таблиця ({points.length})</span>
           </button>
 
           <button
@@ -1233,9 +1382,10 @@ export function App() {
             } else {
               const created = await api.createPoint(token, input);
               await loadWorkspaceData(token);
-              setSelectedPointId(created.id);
-              setMobileTab('map');
-              showToast('Об’єкт додано на спільну карту «Явір-2000»');
+              if (activePage === 'map') {
+                setSelectedPointId(created.id);
+              }
+              showToast('Об’єкт додано в базу «Явір-2000»');
             }
           }}
         />
