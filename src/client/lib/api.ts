@@ -13,7 +13,7 @@ import type {
   UpdatePointInput,
 } from '../../shared/schemas.js';
 
-export type ListName = 'equipment' | 'categories' | 'statuses';
+export type ListName = 'statuses' | 'districts';
 
 export class ApiError extends Error {
   constructor(

@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Undo2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -20,12 +21,9 @@ import type {
   ListItemDto,
 } from '../../shared/schemas.js';
 import { StatusBadges, StatusChips } from './StatusChips.js';
-import { CategoryFilter, matchesCategory, type CategoryFilterValue } from './CategoryFilter.js';
-import {
-  DEFAULT_UKRAINE_REGION,
-  UKRAINE_REGIONS,
-  UKRAINE_REGION_CENTERS,
-} from '../../shared/ukraine.js';
+import { AssigneePicker } from './AssigneePicker.js';
+import { assigneeNames, isAssignedTo, type Assignee } from '../../shared/schemas.js';
+import { isInLviv, LVIV_CENTER, type District } from '../lib/districts.js';
 import {
   formatDateTimeUk,
   formatDateUk,
@@ -43,14 +41,13 @@ type SortField = 'title' | 'region' | 'assignee' | 'status' | 'updatedAt';
 type SortDir = 'asc' | 'desc';
 
 interface PointsTablePageProps {
-  categories: ListItemDto[];
-  categoryFilter: CategoryFilterValue;
-  onCategoryFilterChange: (value: CategoryFilterValue) => void;
   points: ServicePointDto[];
   colleagues: AuthorizedUserDto[];
   currentUserEmail: string | null;
   selectedMonth: string | 'all';
-  selectedRegion: string;
+  districts: District[];
+  districtNames: Map<string, string>;
+  selectedDistrict: number | 'all';
   assigneeFilter: string;
   statusFilter: StatusFilter;
   statuses: ListItemDto[];
@@ -58,7 +55,7 @@ interface PointsTablePageProps {
   selectedPointId: string | null;
   routeOrderByPointId: Map<string, number>;
   onSearchChange: (q: string) => void;
-  onRegionChange: (region: string) => void;
+  onDistrictChange: (district: number | 'all') => void;
   onAssigneeFilterChange: (val: string) => void;
   onStatusFilterChange: (val: StatusFilter) => void;
   onOpenCreateModal: () => void;
@@ -67,13 +64,10 @@ interface PointsTablePageProps {
   onJumpToMapPoint: (pointId: string) => void;
   onEditPoint: (point: ServicePointDto) => void;
   onDeletePoints: (pointIds: string[]) => Promise<void>;
-  onAssignColleagueBulk: (
-    pointIds: string[],
-    email: string | null,
-    displayName: string | null,
-  ) => Promise<void>;
+  onSetAssignees: (ids: string[], assignees: Assignee[]) => Promise<void>;
   onQuickCompleteBulk: (pointIds: string[]) => Promise<void>;
   onToggleSingleComplete: (point: ServicePointDto) => Promise<void>;
+  onUndoComplete: (point: ServicePointDto) => Promise<void>;
   onToggleInRoute: (point: ServicePointDto) => void;
   onBuildRouteFromPoints: (points: ServicePointDto[]) => void;
 }
@@ -85,14 +79,13 @@ const STATUS_WEIGHT: Record<PointMonthState, number> = {
 };
 
 export function PointsTablePage({
-  categories,
-  categoryFilter,
-  onCategoryFilterChange,
   points,
   colleagues,
   currentUserEmail,
   selectedMonth,
-  selectedRegion,
+  districts,
+  districtNames,
+  selectedDistrict,
   assigneeFilter,
   statusFilter,
   statuses,
@@ -100,7 +93,7 @@ export function PointsTablePage({
   selectedPointId,
   routeOrderByPointId,
   onSearchChange,
-  onRegionChange,
+  onDistrictChange,
   onAssigneeFilterChange,
   onStatusFilterChange,
   onOpenCreateModal,
@@ -109,9 +102,10 @@ export function PointsTablePage({
   onJumpToMapPoint,
   onEditPoint,
   onDeletePoints,
-  onAssignColleagueBulk,
+  onSetAssignees,
   onQuickCompleteBulk,
   onToggleSingleComplete,
+  onUndoComplete,
   onToggleInRoute,
   onBuildRouteFromPoints,
 }: PointsTablePageProps) {
@@ -123,12 +117,15 @@ export function PointsTablePage({
   // Inline Quick-Add Row State
   const [showQuickRow, setShowQuickRow] = useState(false);
   const [qTitle, setQTitle] = useState('');
-  const [qRegion, setQRegion] = useState(
-    selectedRegion !== 'all' ? selectedRegion : DEFAULT_UKRAINE_REGION,
+  const [qDistrict, setQDistrict] = useState<number | null>(
+    selectedDistrict === 'all' ? null : selectedDistrict,
   );
+  const [qError, setQError] = useState<string | null>(null);
   const [qAddress, setQAddress] = useState('');
-  const [qAssignee, setQAssignee] = useState(currentUserEmail ?? '');
-  const [qDesc, setQDesc] = useState('');
+  const myself = colleagues
+    .filter((c) => c.email === currentUserEmail)
+    .map((c) => ({ email: c.email, name: c.displayName }));
+  const [qAssignees, setQAssignees] = useState<Assignee[]>(myself);
   const [qSaving, setQSaving] = useState(false);
 
   const activeYm = selectedMonth === 'all' ? getCurrentYearMonth() : selectedMonth;
@@ -146,37 +143,39 @@ export function PointsTablePage({
       if (st === 'completed') completed++;
       else if (st === 'planned') planned++;
       else none++;
-      if (!p.assignedToEmail) unassigned++;
+      if (p.assignees.length === 0) unassigned++;
     }
     const pct = points.length > 0 ? Math.round((completed / points.length) * 100) : 0;
     return { total: points.length, completed, planned, none, unassigned, pct };
   }, [points, selectedMonth]);
 
-  const regionCounts = useMemo(() => {
+  const districtCounts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const p of points) {
-      map.set(p.region, (map.get(p.region) ?? 0) + 1);
-    }
+    for (const name of districtNames.values()) map.set(name, (map.get(name) ?? 0) + 1);
     return map;
-  }, [points]);
+  }, [districtNames]);
 
   // Filter & Sort rows
   const visibleRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = points.filter((p) => {
-      if (!matchesCategory(p, categoryFilter)) return false;
-      if (selectedRegion !== 'all' && p.region !== selectedRegion) return false;
+      if (
+        selectedDistrict !== 'all' &&
+        districtNames.get(p.id) !== districts.find((d) => d.id === selectedDistrict)?.name
+      ) {
+        return false;
+      }
       if (assigneeFilter === 'mine') {
-        if (!currentUserEmail || p.assignedToEmail !== currentUserEmail) return false;
+        if (!currentUserEmail || !isAssignedTo(p, currentUserEmail)) return false;
       } else if (assigneeFilter === 'unassigned') {
-        if (p.assignedToEmail) return false;
+        if (p.assignees.length > 0) return false;
       } else if (assigneeFilter !== 'all') {
-        if (p.assignedToEmail !== assigneeFilter) return false;
+        if (!isAssignedTo(p, assigneeFilter)) return false;
       }
       if (!matchesStatus(p, selectedMonth, statusFilter)) return false;
       if (q) {
         const hay =
-          `${p.title} ${p.region} ${p.address} ${p.description} ${p.assignedToName ?? ''}`.toLowerCase();
+          `${p.title} ${districtNames.get(p.id)} ${p.address} ${assigneeNames(p.assignees)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -188,11 +187,11 @@ export function PointsTablePage({
         cmp = a.title.localeCompare(b.title, 'uk');
       } else if (sortField === 'region') {
         cmp =
-          a.region.localeCompare(b.region, 'uk') ||
+          (districtNames.get(a.id) ?? '').localeCompare(districtNames.get(b.id) ?? '', 'uk') ||
           a.address.localeCompare(b.address, 'uk');
       } else if (sortField === 'assignee') {
-        cmp = (a.assignedToName ?? 'яяя').localeCompare(
-          b.assignedToName ?? 'яяя',
+        cmp = (assigneeNames(a.assignees) || 'яяя').localeCompare(
+          assigneeNames(b.assignees) || 'яяя',
           'uk',
         );
       } else if (sortField === 'status') {
@@ -205,9 +204,10 @@ export function PointsTablePage({
       return sortDir === 'asc' ? cmp : -cmp;
     });
   }, [
-    categoryFilter,
     points,
-    selectedRegion,
+    selectedDistrict,
+    districts,
+    districtNames,
     assigneeFilter,
     currentUserEmail,
     statusFilter,
@@ -265,43 +265,39 @@ export function PointsTablePage({
     setQSaving(true);
 
     try {
-      const center =
-        UKRAINE_REGION_CENTERS.find((r) => r.name === qRegion) ??
-        UKRAINE_REGION_CENTERS[0]!;
-      let lat = center.lat;
-      let lng = center.lng;
-      let finalRegion = qRegion;
+      let lat = LVIV_CENTER.lat;
+      let lng = LVIV_CENTER.lng;
 
       if (qAddress.trim().length >= 3) {
         try {
-          const found = await searchUkraineAddress(
-            `${qAddress.trim()}, ${qRegion === 'м. Київ' ? 'Київ' : qRegion}`,
-          );
+          const found = await searchUkraineAddress(qAddress.trim());
           if (found[0]) {
             lat = found[0].lat;
             lng = found[0].lng;
-            finalRegion = found[0].region;
           }
         } catch {
-          // keep region center fallback
+          // keep the city centre
         }
       }
 
-      const colleague = colleagues.find((c) => c.email === qAssignee);
+      if (!isInLviv({ latitude: lat, longitude: lng, districtId: qDistrict })) {
+        setQError('Адреса за межею області — оберіть район вручну');
+        return;
+      }
+      setQError(null);
+
       await onQuickCreatePoint({
         title: qTitle.trim(),
-        region: finalRegion,
+        region: 'Львівська',
+        districtId: qDistrict,
         address: qAddress.trim(),
         latitude: lat,
         longitude: lng,
-        description: qDesc.trim(),
-        assignedToEmail: qAssignee ? qAssignee : null,
-        assignedToName: colleague ? colleague.displayName : qAssignee || null,
+        assignees: qAssignees,
       });
 
       setQTitle('');
       setQAddress('');
-      setQDesc('');
       setShowQuickRow(false);
     } finally {
       setQSaving(false);
@@ -311,14 +307,12 @@ export function PointsTablePage({
   function exportCsv() {
     const header = [
       'Назва об’єкта',
-      'Область',
-      'Категорія',
+      'Район',
       'Адреса',
       'Відповідальний інженер',
       `Статус ТО (${periodLabel})`,
       'Хто виконав ТО',
       'Дата виконання',
-      'Обладнання',
       'Координати',
     ];
 
@@ -342,17 +336,12 @@ export function PointsTablePage({
 
       return [
         p.title,
-        p.region,
-        categories
-          .filter((c) => p.categoryIds.includes(c.id))
-          .map((c) => c.name)
-          .join(', '),
+        districtNames.get(p.id) ?? '',
         p.address,
-        p.assignedToName ?? 'Не закріплено',
+        assigneeNames(p.assignees) || 'Не закріплено',
         [statusLabel, ...customStatusNames(p, selectedMonth, statuses)].join(', '),
         doneEvt?.performedByName ?? doneEvt?.performedByEmail ?? '—',
         doneEvt?.completedAt ? formatDateTimeUk(doneEvt.completedAt) : '—',
-        p.description,
         `${p.latitude}, ${p.longitude}`,
       ]
         .map(escapeCsv)
@@ -541,13 +530,15 @@ export function PointsTablePage({
                 className="sm:col-span-3 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-sm sm:text-xs text-[#111111] focus:outline-none"
               />
               <select
-                value={qRegion}
-                onChange={(e) => setQRegion(e.target.value)}
+                aria-label="Район"
+                value={qDistrict ?? ''}
+                onChange={(e) => setQDistrict(e.target.value ? Number(e.target.value) : null)}
                 className="sm:col-span-2 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-2.5 py-2 text-sm sm:text-xs font-medium text-[#111111] focus:outline-none"
               >
-                {UKRAINE_REGIONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
+                <option value="">Район: за адресою</option>
+                {districts.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
                   </option>
                 ))}
               </select>
@@ -558,26 +549,15 @@ export function PointsTablePage({
                 placeholder="Місто, вулиця, будинок"
                 className="sm:col-span-3 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-sm sm:text-xs text-[#111111] focus:outline-none"
               />
-              <select
-                value={qAssignee}
-                onChange={(e) => setQAssignee(e.target.value)}
-                className="sm:col-span-2 rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-2.5 py-2 text-sm sm:text-xs font-medium text-[#111111] focus:outline-none"
-              >
-                <option value="">Не закріплено</option>
-                {colleagues.map((c) => (
-                  <option key={c.id} value={c.email}>
-                    {c.displayName.split('—')[0]?.trim()}
-                  </option>
-                ))}
-              </select>
-              <div className="sm:col-span-2 flex gap-2">
-                <input
-                  type="text"
-                  value={qDesc}
-                  onChange={(e) => setQDesc(e.target.value)}
-                  placeholder="ППК / прим."
-                  className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-2.5 py-2 text-sm sm:text-xs text-[#111111] focus:outline-none"
+              <div className="sm:col-span-2 min-w-0">
+                <AssigneePicker
+                  colleagues={colleagues}
+                  value={qAssignees}
+                  currentUserEmail={currentUserEmail}
+                  onChange={setQAssignees}
                 />
+              </div>
+              <div className="sm:col-span-2 flex justify-end">
                 <button
                   type="submit"
                   disabled={qSaving}
@@ -587,6 +567,7 @@ export function PointsTablePage({
                 </button>
               </div>
             </div>
+            {qError && <p className="text-[11px] text-[#b42318]">{qError}</p>}
           </form>
         )}
 
@@ -599,7 +580,7 @@ export function PointsTablePage({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Фільтр за назвою, адресою, системою, відповідальним..."
+                placeholder="Фільтр за назвою, адресою, відповідальним..."
                 className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] pl-8 pr-8 py-2 text-sm sm:text-xs text-[#111111] placeholder:text-[#8a8b87] focus:outline-none transition"
               />
               {searchQuery && (
@@ -615,19 +596,18 @@ export function PointsTablePage({
 
             <div className="sm:col-span-3">
               <select
-                value={selectedRegion}
-                onChange={(e) => onRegionChange(e.target.value)}
+                value={selectedDistrict}
+                onChange={(e) =>
+                  onDistrictChange(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                }
                 className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] px-3 py-2 text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
               >
-                <option value="all">Усі області ({points.length})</option>
-                {UKRAINE_REGIONS.map((reg) => {
-                  const cnt = regionCounts.get(reg) ?? 0;
-                  return (
-                    <option key={reg} value={reg}>
-                      {reg} {cnt > 0 ? `(${cnt})` : ''}
-                    </option>
-                  );
-                })}
+                <option value="all">Усі райони ({points.length})</option>
+                {districts.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({districtCounts.get(d.name) ?? 0})
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -649,11 +629,6 @@ export function PointsTablePage({
             </div>
           </div>
 
-          <CategoryFilter
-            categories={categories}
-            value={categoryFilter}
-            onChange={onCategoryFilterChange}
-          />
           <StatusChips
             statuses={statuses}
             points={points}
@@ -691,17 +666,15 @@ export function PointsTablePage({
                     setBulkBusy(true);
                     try {
                       if (val === '__clear__') {
-                        await onAssignColleagueBulk(
+                        await onSetAssignees(
                           selectedPointsList.map((p) => p.id),
-                          null,
-                          null,
+                          [],
                         );
                       } else {
                         const found = colleagues.find((c) => c.email === val);
-                        await onAssignColleagueBulk(
+                        await onSetAssignees(
                           selectedPointsList.map((p) => p.id),
-                          val,
-                          found?.displayName ?? val,
+                          [{ email: val, name: found?.displayName ?? val }],
                         );
                       }
                     } finally {
@@ -804,7 +777,7 @@ export function PointsTablePage({
                       onClick={() => toggleSort('title')}
                       className="inline-flex items-center gap-1 hover:text-[#111111] cursor-pointer"
                     >
-                      Об’єкт та система
+                      Об’єкт
                       <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
@@ -814,7 +787,7 @@ export function PointsTablePage({
                       onClick={() => toggleSort('region')}
                       className="inline-flex items-center gap-1 hover:text-[#111111] cursor-pointer"
                     >
-                      Область / Адреса
+                      Район / Адреса
                       <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
@@ -882,7 +855,7 @@ export function PointsTablePage({
                           />
                         </td>
 
-                        {/* Title & Equipment */}
+                        {/* Title */}
                         <td className="py-3 px-3 align-top max-w-[300px]">
                           <button
                             type="button"
@@ -892,18 +865,13 @@ export function PointsTablePage({
                             {p.title}
                           </button>
                           <StatusBadges point={p} month={selectedMonth} statuses={statuses} />
-                          {p.description && (
-                            <div className="text-[11px] text-[#666666] truncate mt-0.5">
-                              {p.description}
-                            </div>
-                          )}
                         </td>
 
                         {/* Region, Address & Jump to Map */}
                         <td className="py-3 px-3 align-top max-w-[260px]">
                           <div className="flex items-center gap-1.5">
                             <span className="inline-block rounded-md bg-[#f2f2ef] px-2 py-0.5 text-[11px] font-medium text-[#111111]">
-                              {p.region}
+                              {districtNames.get(p.id)}
                             </span>
                             <button
                               type="button"
@@ -924,36 +892,12 @@ export function PointsTablePage({
 
                         {/* Inline Colleague Select */}
                         <td className="py-3 px-3 align-top">
-                          <select
-                            value={p.assignedToEmail ?? ''}
-                            onChange={(e) => {
-                              const nextEmail = e.target.value;
-                              if (!nextEmail) {
-                                void onAssignColleagueBulk([p.id], null, null);
-                              } else {
-                                const found = colleagues.find((c) => c.email === nextEmail);
-                                void onAssignColleagueBulk(
-                                  [p.id],
-                                  nextEmail,
-                                  found?.displayName ?? nextEmail,
-                                );
-                              }
-                            }}
-                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium focus:outline-none cursor-pointer transition ${
-                              p.assignedToEmail
-                                ? p.assignedToEmail === currentUserEmail
-                                  ? 'bg-[#fef7d6]/60 border-[#e9cb45] text-[#111111]'
-                                  : 'bg-[#f8f8f6] border-[#e3e3df] text-[#111111]'
-                                : 'bg-white border-dashed border-[#cfcfc9] text-[#8a8b87]'
-                            }`}
-                          >
-                            <option value="">— Не закріплено —</option>
-                            {colleagues.map((c) => (
-                              <option key={c.id} value={c.email}>
-                                {c.displayName.split('—')[0]?.trim()}
-                              </option>
-                            ))}
-                          </select>
+                          <AssigneePicker
+                            colleagues={colleagues}
+                            value={p.assignees}
+                            currentUserEmail={currentUserEmail}
+                            onChange={(next) => void onSetAssignees([p.id], next)}
+                          />
                         </td>
 
                         {/* Monthly ТО Status & 1-click Toggle */}
@@ -984,6 +928,17 @@ export function PointsTablePage({
                               </span>
                             )}
 
+                            {st === 'completed' && (
+                              <button
+                                type="button"
+                                onClick={() => void onUndoComplete(p)}
+                                title="Зняти позначку «ТО виконано»"
+                                className="shrink-0 inline-flex items-center gap-1 rounded-full border border-[#dcdcd6] hover:border-[#b42318] hover:text-[#b42318] text-[#5e5f5c] px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
+                              >
+                                <Undo2 className="w-3 h-3" />
+                                Скасувати
+                              </button>
+                            )}
                             {st !== 'completed' && (
                               <button
                                 type="button"
@@ -1099,7 +1054,7 @@ export function PointsTablePage({
                       </button>
                       <StatusBadges point={p} month={selectedMonth} statuses={statuses} />
                       <div className="text-xs text-[#666666] mt-0.5">
-                        {p.region}
+                        {districtNames.get(p.id)}
                         {p.address ? ` · ${p.address}` : ''}
                       </div>
                     </div>
@@ -1115,30 +1070,12 @@ export function PointsTablePage({
                   {/* Mobile Inline Colleague Selector */}
                   <div className="flex items-center gap-2 rounded-xl bg-[#f8f8f6] px-2.5 py-1.5">
                     <UserCheck className="w-3.5 h-3.5 text-[#666666] shrink-0" />
-                    <select
-                      value={p.assignedToEmail ?? ''}
-                      onChange={(e) => {
-                        const nextEmail = e.target.value;
-                        if (!nextEmail) {
-                          void onAssignColleagueBulk([p.id], null, null);
-                        } else {
-                          const found = colleagues.find((c) => c.email === nextEmail);
-                          void onAssignColleagueBulk(
-                            [p.id],
-                            nextEmail,
-                            found?.displayName ?? nextEmail,
-                          );
-                        }
-                      }}
-                      className="flex-1 bg-transparent text-xs font-medium text-[#111111] focus:outline-none"
-                    >
-                      <option value="">— Не закріплено —</option>
-                      {colleagues.map((c) => (
-                        <option key={c.id} value={c.email}>
-                          {c.displayName.split('—')[0]?.trim()}
-                        </option>
-                      ))}
-                    </select>
+                    <AssigneePicker
+                            colleagues={colleagues}
+                            value={p.assignees}
+                            currentUserEmail={currentUserEmail}
+                            onChange={(next) => void onSetAssignees([p.id], next)}
+                          />
                   </div>
 
                   <div className="flex items-center justify-between gap-2 pt-1">
@@ -1174,9 +1111,15 @@ export function PointsTablePage({
                     </div>
 
                     {st === 'completed' ? (
-                      <span className="rounded-full bg-[#ecfdf3] text-[#15803d] px-2.5 py-1 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => void onUndoComplete(p)}
+                        title="Зняти позначку «ТО виконано»"
+                        className="inline-flex items-center gap-1 rounded-full bg-[#ecfdf3] text-[#15803d] px-2.5 py-1 text-[11px] font-semibold touch-manipulation"
+                      >
                         ✓ Виконано
-                      </span>
+                        <Undo2 className="w-3 h-3" />
+                      </button>
                     ) : (
                       <button
                         type="button"

@@ -1,4 +1,4 @@
-import type { ListItemDto, ServicePointDto } from '../../shared/schemas.js';
+import type { ListItemDto, ServiceEventDto, ServicePointDto } from '../../shared/schemas.js';
 
 const UKRAINIAN_MONTHS = [
   'Січень',
@@ -64,6 +64,19 @@ export function formatDateUk(dateStr: string | null | undefined): string {
   const parts = dateStr.split('-');
   if (parts.length !== 3) return dateStr;
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
+}
+
+/**
+ * A record that the one-tap "ТО виконано" button created from nothing. Removing the mark deletes it;
+ * a job that was planned first goes back to the plan instead.
+ */
+export function isQuickMark(event: ServiceEventDto): boolean {
+  return (
+    /^Планове (ТО|технічне обслуговування) \(/.test(event.title) &&
+    !event.notes &&
+    event.completedAt !== null &&
+    Math.abs(Date.parse(event.completedAt) - Date.parse(event.createdAt)) < 5000
+  );
 }
 
 export type PointMonthState = 'completed' | 'planned' | 'none';

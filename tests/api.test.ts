@@ -212,67 +212,6 @@ describe('HTTP API, Firebase Email Access Gate & Shared State', () => {
     expect(newColleagueAccess.statusCode).toBe(200);
   });
 
-  it('lets admins edit the equipment list and everyone allowed read it', async () => {
-    const call = (method: 'GET' | 'POST' | 'DELETE', url: string, token: string, payload?: object) =>
-      app.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } });
-    const names = async () =>
-      (await call('GET', '/api/equipment', 'token-engineer')).json().map((i: { name: string }) => i.name);
-
-    expect(await names()).toContain('Ajax Fibra');
-
-    const denied = await call('POST', '/api/equipment', 'token-engineer', { name: 'Домофон' });
-    expect(denied.statusCode).toBe(403);
-
-    const added = await call('POST', '/api/equipment', 'token-admin', { name: '  Домофон ' });
-    expect(added.statusCode).toBe(201);
-    expect((await names()).at(-1)).toBe('Домофон');
-
-    const duplicate = await call('POST', '/api/equipment', 'token-admin', { name: 'домофон' });
-    expect(duplicate.statusCode).toBe(409);
-    const blank = await call('POST', '/api/equipment', 'token-admin', { name: '   ' });
-    expect(blank.statusCode).toBe(400);
-
-    const removed = await call('DELETE', `/api/equipment/${added.json().id}`, 'token-admin');
-    expect(removed.statusCode).toBe(204);
-    expect(await names()).not.toContain('Домофон');
-  });
-
-  it('lets a point have several categories and drops one when it is removed from the list', async () => {
-    const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, token: string, payload?: object) =>
-      app.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } });
-
-    const defaults = (await call('GET', '/api/categories', 'token-engineer')).json();
-    const bank = defaults.find((c: { name: string }) => c.name === 'Банк').id;
-    expect((await call('POST', '/api/categories', 'token-engineer', { name: 'АЗС' })).statusCode).toBe(403);
-    const fuel = (await call('POST', '/api/categories', 'token-admin', { name: 'АЗС' })).json().id;
-
-    const point = (
-      await call('POST', '/api/points', 'token-engineer', {
-        title: 'АЗС на Стрийській',
-        region: 'Львівська',
-        latitude: 49.8,
-        longitude: 24,
-        categoryIds: [bank, fuel, 999999],
-      })
-    ).json();
-    expect(point.categoryIds).toEqual([bank, fuel]);
-    const stored = async () =>
-      (await call('GET', '/api/points', 'token-engineer'))
-        .json()
-        .find((p: { id: string }) => p.id === point.id).categoryIds;
-    expect(await stored()).toEqual([bank, fuel]);
-
-    // an update without the field keeps the categories
-    await call('PATCH', `/api/points/${point.id}`, 'token-engineer', { title: 'АЗС' });
-    expect(await stored()).toEqual([bank, fuel]);
-
-    expect((await call('DELETE', `/api/categories/${fuel}`, 'token-admin')).statusCode).toBe(204);
-    expect(await stored()).toEqual([bank]);
-
-    await call('PATCH', `/api/points/${point.id}`, 'token-engineer', { categoryIds: [] });
-    expect(await stored()).toEqual([]);
-  });
-
   it('puts an admin-defined status on an unfinished job and clears it on completion', async () => {
     const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, token: string, payload?: object) =>
       app.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } });

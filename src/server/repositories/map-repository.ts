@@ -1,12 +1,12 @@
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import type { DrizzleDb } from '../db/client.js';
 import {
   pointComments,
   serviceEvents,
   servicePoints,
   eventStatuses,
-  pointCategories,
-  pointCategoryLinks,
+  pointAssignees,
+  districts,
 } from '../db/schema.js';
 import type {
   CreateEventInput,
@@ -16,6 +16,7 @@ import type {
   ServicePointDto,
   UpdateEventInput,
   UpdatePointInput,
+  Assignee,
 } from '../../shared/schemas.js';
 
 function mapEventDto(row: typeof serviceEvents.$inferSelect): ServiceEventDto {
@@ -55,18 +56,21 @@ export class NotFoundError extends Error {
   }
 }
 
-function categoryIdsOf(links: { pointId: string; categoryId: number }[], pointId: string) {
-  return links
-    .filter((l) => l.pointId === pointId)
-    .map((l) => l.categoryId)
-    .sort((a, b) => a - b);
+function assigneesOf(
+  rows: { pointId: string; email: string; name: string; position: number }[],
+  pointId: string,
+): Assignee[] {
+  return rows
+    .filter((r) => r.pointId === pointId)
+    .sort((a, b) => a.position - b.position)
+    .map((r) => ({ email: r.email, name: r.name }));
 }
 
 export class MapRepository {
   constructor(private readonly db: DrizzleDb) {}
 
   async listPoints(): Promise<ServicePointDto[]> {
-    const links = await this.db.select().from(pointCategoryLinks);
+    const assigneeRows = await this.db.select().from(pointAssignees);
     const [points, events, comments] = await Promise.all([
       this.db.select().from(servicePoints).orderBy(desc(servicePoints.updatedAt)),
       this.db
@@ -98,9 +102,8 @@ export class MapRepository {
       latitude: p.latitude,
       longitude: p.longitude,
       description: p.description,
-      categoryIds: categoryIdsOf(links, p.id),
-      assignedToEmail: p.assignedToEmail ?? null,
-      assignedToName: p.assignedToName ?? null,
+      districtId: p.districtId,
+      assignees: assigneesOf(assigneeRows, p.id),
       createdByEmail: p.createdByEmail,
       createdByName: p.createdByName,
       createdAt: p.createdAt.toISOString(),
@@ -110,28 +113,22 @@ export class MapRepository {
     }));
   }
 
-  private async categoryIdsFor(pointId: string): Promise<number[]> {
-    const links = await this.db
+  private async assigneesFor(pointId: string): Promise<Assignee[]> {
+    const rows = await this.db
       .select()
-      .from(pointCategoryLinks)
-      .where(eq(pointCategoryLinks.pointId, pointId));
-    return categoryIdsOf(links, pointId);
+      .from(pointAssignees)
+      .where(eq(pointAssignees.pointId, pointId));
+    return assigneesOf(rows, pointId);
   }
 
-  /** Replaces the point's categories; ids removed from the list meanwhile are skipped. */
-  private async setCategories(pointId: string, ids: number[]): Promise<number[]> {
-    await this.db.delete(pointCategoryLinks).where(eq(pointCategoryLinks.pointId, pointId));
-    if (ids.length === 0) return [];
-    const existing = await this.db
-      .select()
-      .from(pointCategories)
-      .where(inArray(pointCategories.id, ids));
-    if (existing.length > 0) {
-      await this.db
-        .insert(pointCategoryLinks)
-        .values(existing.map((c) => ({ pointId, categoryId: c.id })));
-    }
-    return this.categoryIdsFor(pointId);
+  private async setAssignees(pointId: string, assignees: Assignee[]): Promise<Assignee[]> {
+    await this.db.delete(pointAssignees).where(eq(pointAssignees.pointId, pointId));
+    const unique = [...new Map(assignees.map((a) => [a.email.toLowerCase(), a.name])).entries()];
+    if (unique.length === 0) return [];
+    await this.db
+      .insert(pointAssignees)
+      .values(unique.map(([email, name], position) => ({ pointId, email, name, position })));
+    return this.assigneesFor(pointId);
   }
 
   async getPointById(id: string): Promise<ServicePointDto | null> {
@@ -160,9 +157,8 @@ export class MapRepository {
       latitude: p.latitude,
       longitude: p.longitude,
       description: p.description,
-      categoryIds: await this.categoryIdsFor(p.id),
-      assignedToEmail: p.assignedToEmail ?? null,
-      assignedToName: p.assignedToName ?? null,
+      districtId: p.districtId,
+      assignees: await this.assigneesFor(p.id),
       createdByEmail: p.createdByEmail,
       createdByName: p.createdByName,
       createdAt: p.createdAt.toISOString(),
@@ -184,10 +180,9 @@ export class MapRepository {
         latitude: input.latitude,
         longitude: input.longitude,
         description: input.description ?? '',
-        assignedToEmail: input.assignedToEmail ?? null,
-        assignedToName: input.assignedToName ?? null,
         createdByEmail: input.createdByEmail,
         createdByName: input.createdByName,
+        districtId: await this.knownDistrictId(input.districtId),
       })
       .returning();
 
@@ -200,9 +195,8 @@ export class MapRepository {
       latitude: p.latitude,
       longitude: p.longitude,
       description: p.description,
-      categoryIds: await this.setCategories(p.id, input.categoryIds ?? []),
-      assignedToEmail: p.assignedToEmail ?? null,
-      assignedToName: p.assignedToName ?? null,
+      districtId: p.districtId,
+      assignees: await this.setAssignees(p.id, input.assignees ?? []),
       createdByEmail: p.createdByEmail,
       createdByName: p.createdByName,
       createdAt: p.createdAt.toISOString(),
@@ -222,30 +216,37 @@ export class MapRepository {
       throw new NotFoundError('Об’єкт на карті не знайдено');
     }
 
+    const district =
+      input.districtId !== undefined
+        ? { districtId: await this.knownDistrictId(input.districtId) }
+        : {};
+
     await this.db
       .update(servicePoints)
       .set({
+        ...district,
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.region !== undefined ? { region: input.region } : {}),
         ...(input.address !== undefined ? { address: input.address } : {}),
         ...(input.latitude !== undefined ? { latitude: input.latitude } : {}),
         ...(input.longitude !== undefined ? { longitude: input.longitude } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.assignedToEmail !== undefined
-          ? { assignedToEmail: input.assignedToEmail }
-          : {}),
-        ...(input.assignedToName !== undefined
-          ? { assignedToName: input.assignedToName }
-          : {}),
         updatedAt: new Date(),
       })
       .where(eq(servicePoints.id, id));
 
-    if (input.categoryIds !== undefined) await this.setCategories(id, input.categoryIds);
+    if (input.assignees !== undefined) await this.setAssignees(id, input.assignees);
 
     const updated = await this.getPointById(id);
     if (!updated) throw new NotFoundError('Об’єкт на карті не знайдено');
     return updated;
+  }
+
+  /** A district removed from the list meanwhile falls back to the coordinates. */
+  private async knownDistrictId(id: number | null | undefined): Promise<number | null> {
+    if (!id) return null;
+    const [found] = await this.db.select().from(districts).where(eq(districts.id, id));
+    return found?.id ?? null;
   }
 
   async deletePoint(id: string): Promise<void> {

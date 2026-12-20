@@ -25,6 +25,8 @@ interface RoutePlannerPanelProps {
   gpsLoading: boolean;
   myPendingCount: number;
   filteredPendingCount: number;
+  districtOptions: { id: number; name: string; count: number }[];
+  onFillDistrict: (districtId: number) => void;
   onToggleRoundTrip: () => void;
   onToggleGpsOrigin: () => void;
   onOptimizeOrder: () => void;
@@ -47,6 +49,8 @@ export function RoutePlannerPanel({
   gpsLoading,
   myPendingCount,
   filteredPendingCount,
+  districtOptions,
+  onFillDistrict,
   onToggleRoundTrip,
   onToggleGpsOrigin,
   onOptimizeOrder,
@@ -135,6 +139,21 @@ export function RoutePlannerPanel({
 
         {/* Smart Auto-fill Buttons */}
         <div className="grid grid-cols-1 gap-1.5">
+          <select
+            aria-label="Маршрут по району"
+            value=""
+            onChange={(e) => onFillDistrict(Number(e.target.value))}
+            className="w-full rounded-xl bg-[#131515] text-white px-3 py-2.5 text-xs font-semibold cursor-pointer touch-manipulation focus:outline-none"
+          >
+            <option value="" disabled>
+              Маршрут по району: оберіть район…
+            </option>
+            {districtOptions.map((d) => (
+              <option key={d.id} value={d.id} disabled={d.count === 0} className="bg-white text-[#111111]">
+                {d.name} ({d.count})
+              </option>
+            ))}
+          </select>
           {myPendingCount > 0 && (
             <button
               type="button"

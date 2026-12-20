@@ -5,16 +5,12 @@ import type {
   CreatePointInput,
   ServicePointDto,
 } from '../../shared/schemas.js';
-import {
-  DEFAULT_REGION_COORDS,
-  DEFAULT_UKRAINE_REGION,
-  UKRAINE_BOUNDS,
-  UKRAINE_REGIONS,
-  UKRAINE_REGION_CENTERS,
-  detectNearestRegion,
-} from '../../shared/ukraine.js';
+import { baseDistrictName, inLvivArea, isInLviv, LVIV_CENTER } from '../lib/districts.js';
+import { BASE_DISTRICTS } from '../../shared/district-names.js';
 import { reverseGeocode, searchUkraineAddress, type GeocodedPlace } from '../lib/geocode.js';
 import { NamedListPicker } from './NamedListPicker.js';
+import { AssigneePicker } from './AssigneePicker.js';
+import type { Assignee } from '../../shared/schemas.js';
 
 interface PointFormModalProps {
   token: string;
@@ -38,14 +34,11 @@ export function PointFormModal({
   onSubmit,
 }: PointFormModalProps) {
   const hasExplicitCoords = Boolean(editingPoint || initialCoords);
-  const defaultLat = editingPoint?.latitude ?? initialCoords?.lat ?? DEFAULT_REGION_COORDS.lat;
-  const defaultLng = editingPoint?.longitude ?? initialCoords?.lng ?? DEFAULT_REGION_COORDS.lng;
-  const detectedRegion =
-    editingPoint?.region ??
-    (initialCoords ? detectNearestRegion(defaultLat, defaultLng) : DEFAULT_UKRAINE_REGION);
+  const defaultLat = editingPoint?.latitude ?? initialCoords?.lat ?? LVIV_CENTER.lat;
+  const defaultLng = editingPoint?.longitude ?? initialCoords?.lng ?? LVIV_CENTER.lng;
 
   const [title, setTitle] = useState(editingPoint?.title ?? '');
-  const [region, setRegion] = useState(detectedRegion);
+  const [districtId, setDistrictId] = useState<number | null>(editingPoint?.districtId ?? null);
   const [address, setAddress] = useState(
     editingPoint?.address ?? initialCoords?.address ?? '',
   );
@@ -53,11 +46,11 @@ export function PointFormModal({
   const [longitude, setLongitude] = useState(String(defaultLng));
   const [coordsTouchedManually, setCoordsTouchedManually] = useState(hasExplicitCoords);
   const [showManualCoords, setShowManualCoords] = useState(false);
-  const [description, setDescription] = useState(editingPoint?.description ?? '');
-  const [assignedEmail, setAssignedEmail] = useState<string>(
-    editingPoint ? (editingPoint.assignedToEmail ?? '') : (currentUserEmail ?? ''),
-  );
-  const [categoryIds, setCategoryIds] = useState<number[]>(editingPoint?.categoryIds ?? []);
+  const [assignees, setAssignees] = useState<Assignee[]>(() => {
+    if (editingPoint) return editingPoint.assignees;
+    const me = colleagues.find((c) => c.email === currentUserEmail);
+    return me ? [{ email: me.email, name: me.displayName }] : [];
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,7 +67,6 @@ export function PointFormModal({
       .then((place) => {
         if (cancelled || !place) return;
         setAddress((typed) => typed || place.address);
-        setRegion((current) => (current === detectedRegion ? place.region : current));
       })
       .catch(() => {
         // the field stays empty and can be filled by hand
@@ -85,32 +77,18 @@ export function PointFormModal({
     return () => {
       cancelled = true;
     };
-  }, [editingPoint, initialCoords, detectedRegion]);
-
-  function handleRegionSelect(nextRegion: string) {
-    setRegion(nextRegion);
-    if (!coordsTouchedManually) {
-      const center = UKRAINE_REGION_CENTERS.find((r) => r.name === nextRegion);
-      if (center) {
-        setLatitude(String(center.lat));
-        setLongitude(String(center.lng));
-      }
-    }
-  }
+  }, [editingPoint, initialCoords]);
 
   async function handleLookupAddress() {
-    const query = [address.trim(), region !== 'м. Київ' ? `${region} область` : 'Київ']
-      .filter(Boolean)
-      .join(', ');
     if (address.trim().length < 2 && title.trim().length < 2) return;
     setGeoLoading(true);
     try {
-      const results = await searchUkraineAddress(address.trim() || query);
+      const results = await searchUkraineAddress(address.trim() || title.trim());
       setGeoSuggestions(results);
       if (results.length === 1) {
         applyPlace(results[0]!);
       } else if (results.length === 0) {
-        setError('Точну адресу не знайдено — об’єкт буде прив’язано до центру обраної області або вкажіть координати вручну');
+        setError('Точну адресу не знайдено — об’єкт буде поставлено в центрі Львова або вкажіть координати вручну');
       }
     } finally {
       setGeoLoading(false);
@@ -119,19 +97,11 @@ export function PointFormModal({
 
   function applyPlace(place: GeocodedPlace) {
     setAddress(place.shortAddress);
-    setRegion(place.region);
     setLatitude(String(place.lat));
     setLongitude(String(place.lng));
     setCoordsTouchedManually(true);
     setGeoSuggestions([]);
     setError(null);
-  }
-
-  function appendEquipmentChip(chip: string) {
-    setDescription((prev) => {
-      if (prev.includes(chip)) return prev;
-      return prev.trim() ? `${prev.trim()}, ${chip}` : chip;
-    });
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -142,52 +112,39 @@ export function PointFormModal({
     try {
       let latNum = Number(latitude);
       let lngNum = Number(longitude);
-      let finalRegion = region;
 
       // Якщо додаємо з таблиці за адресою без кліку по карті — автоматично пробуємо знайти точні координати вулиці!
       if (!coordsTouchedManually && address.trim().length >= 3) {
         try {
-          const query = `${address.trim()}, ${region === 'м. Київ' ? 'Київ' : region}`;
-          const matches = await searchUkraineAddress(query);
+          const matches = await searchUkraineAddress(address.trim());
           if (matches[0]) {
             latNum = matches[0].lat;
             lngNum = matches[0].lng;
-            finalRegion = matches[0].region;
           }
         } catch {
-          // fallback to selected region center coordinates
+          // fallback to the city centre
         }
       }
 
-      if (
-        Number.isNaN(latNum) ||
-        Number.isNaN(lngNum) ||
-        latNum < UKRAINE_BOUNDS.minLat ||
-        latNum > UKRAINE_BOUNDS.maxLat ||
-        lngNum < UKRAINE_BOUNDS.minLng ||
-        lngNum > UKRAINE_BOUNDS.maxLng
-      ) {
-        setError('Координати виходять за межі карти України');
+      if (Number.isNaN(latNum) || Number.isNaN(lngNum) || !inLvivArea(latNum, lngNum)) {
+        setError('Точка поза Львівською областю');
+        setSaving(false);
+        return;
+      }
+      if (!isInLviv({ latitude: latNum, longitude: lngNum, districtId })) {
+        setError('Точка за межею області — оберіть для неї район вручну');
         setSaving(false);
         return;
       }
 
-      const chosenColleague = colleagues.find((c) => c.email === assignedEmail);
-
       await onSubmit({
         title: title.trim(),
-        region: finalRegion,
+        region: 'Львівська',
+        districtId,
         address: address.trim(),
         latitude: latNum,
         longitude: lngNum,
-        description: description.trim(),
-        categoryIds,
-        assignedToEmail: assignedEmail ? assignedEmail : null,
-        assignedToName: chosenColleague
-          ? chosenColleague.displayName
-          : assignedEmail
-            ? assignedEmail
-            : null,
+        assignees,
       });
       onClose();
     } catch (err) {
@@ -208,7 +165,7 @@ export function PointFormModal({
               {editingPoint ? 'Редагування паспорта об’єкта' : 'Новий об’єкт охорони'}
             </h2>
             <p className="text-xs text-[#666666] mt-0.5">
-              Достатньо вказати назву, область та адресу — координати визначаться автоматично
+              Достатньо вказати назву та адресу — координати визначаться автоматично
             </p>
           </div>
           <button
@@ -242,43 +199,35 @@ export function PointFormModal({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-xs font-medium text-[#333432] mb-1">
-                Область України *
-              </label>
-              <select
-                value={region}
-                onChange={(e) => handleRegionSelect(e.target.value)}
-                className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2.5 text-base sm:text-xs font-medium text-[#111111] focus:outline-none"
-              >
-                {UKRAINE_REGIONS.map((reg) => (
-                  <option key={reg} value={reg}>
-                    {reg}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <span className="block text-xs font-medium text-[#333432] mb-1">Район</span>
+            <NamedListPicker
+              token={token}
+              list="districts"
+              locked={BASE_DISTRICTS}
+              canEdit={canEditLists}
+              selectedIds={districtId === null ? [] : [districtId]}
+              onPick={(item) => setDistrictId((id) => (id === item.id ? null : item.id))}
+              onRemoved={(removed) => setDistrictId((id) => (id === removed ? null : id))}
+            />
+            <p className="text-[11px] text-[#767773]">
+              {districtId === null
+                ? `Визначиться за адресою: ${baseDistrictName(Number(latitude), Number(longitude)) ?? 'поза областю'}`
+                : 'Обрано вручну — межі підлаштуються під точку. Натисніть ще раз, щоб скасувати.'}
+            </p>
+          </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#333432] mb-1 flex items-center gap-1">
-                <UserCheck className="w-3.5 h-3.5 text-[#5e5f5c]" />
-                Відповідальний інженер
-              </label>
-              <select
-                value={assignedEmail}
-                onChange={(e) => setAssignedEmail(e.target.value)}
-                className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2.5 text-base sm:text-xs font-medium text-[#111111] focus:outline-none"
-              >
-                <option value="">— Не закріплено —</option>
-                {colleagues.map((c) => (
-                  <option key={c.id} value={c.email}>
-                    {c.displayName.split('—')[0]?.trim()}
-                    {c.email === currentUserEmail ? ' (Ви)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <span className="text-xs font-medium text-[#333432] mb-1 flex items-center gap-1">
+              <UserCheck className="w-3.5 h-3.5 text-[#5e5f5c]" />
+              Відповідальні інженери
+            </span>
+            <AssigneePicker
+              colleagues={colleagues}
+              value={assignees}
+              currentUserEmail={currentUserEmail}
+              onChange={setAssignees}
+            />
           </div>
 
           <div>
@@ -359,11 +308,6 @@ export function PointFormModal({
                     onChange={(e) => {
                       setLatitude(e.target.value);
                       setCoordsTouchedManually(true);
-                      const la = Number(e.target.value);
-                      const ln = Number(longitude);
-                      if (!Number.isNaN(la) && !Number.isNaN(ln)) {
-                        setRegion(detectNearestRegion(la, ln));
-                      }
                     }}
                     className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-xs font-mono-num text-[#111111] focus:outline-none"
                   />
@@ -380,11 +324,6 @@ export function PointFormModal({
                     onChange={(e) => {
                       setLongitude(e.target.value);
                       setCoordsTouchedManually(true);
-                      const la = Number(latitude);
-                      const ln = Number(e.target.value);
-                      if (!Number.isNaN(la) && !Number.isNaN(ln)) {
-                        setRegion(detectNearestRegion(la, ln));
-                      }
                     }}
                     className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3 py-2 text-xs font-mono-num text-[#111111] focus:outline-none"
                   />
@@ -393,40 +332,6 @@ export function PointFormModal({
             )}
           </div>
 
-          <div>
-            <span className="block text-xs font-medium text-[#333432] mb-1.5">Категорії</span>
-            <NamedListPicker
-              token={token}
-              list="categories"
-              canEdit={canEditLists}
-              selectedIds={categoryIds}
-              onPick={(item) =>
-                setCategoryIds((ids) =>
-                  ids.includes(item.id) ? ids.filter((id) => id !== item.id) : [...ids, item.id],
-                )
-              }
-              onRemoved={(removed) => setCategoryIds((ids) => ids.filter((id) => id !== removed))}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#333432] mb-1.5">
-              Обладнання та системи безпеки
-            </label>
-            <NamedListPicker
-              token={token}
-              list="equipment"
-              canEdit={canEditLists}
-              onPick={(item) => appendEquipmentChip(item.name)}
-            />
-            <textarea
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Тип ППК, кількість шлейфів/камер, резервне живлення..."
-              className="w-full rounded-xl bg-[#f8f8f6] border border-[#dcdcd6] focus:bg-white focus:border-[#111111] px-3.5 py-2 text-base sm:text-xs text-[#111111] placeholder:text-[#999994] focus:outline-none resize-none transition"
-            />
-          </div>
 
           <div className="flex justify-end gap-2 pt-2 pb-[env(safe-area-inset-bottom)]">
             <button

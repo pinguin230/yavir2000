@@ -1,3 +1,5 @@
+import { isQuickMark } from '../src/client/lib/months.js';
+import type { ServiceEventDto } from '../src/shared/schemas.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reverseGeocode } from '../src/client/lib/geocode.js';
 import { loadMapView, saveMapView } from '../src/client/lib/map-view.js';
@@ -33,9 +35,8 @@ describe('Ukraine Region Detection, Monthly State & Demo Seed', () => {
       latitude: 50.4,
       longitude: 30.5,
       description: '',
-      categoryIds: [],
-      assignedToEmail: null,
-      assignedToName: null,
+      assignees: [],
+      districtId: null,
       createdByEmail: 'admin@security.ua',
       createdByName: 'Адмін',
       createdAt: new Date().toISOString(),
@@ -150,5 +151,36 @@ describe('Remembered map view', () => {
     const storage = memory();
     storage.setItem('map-view:a@x.ua', '{broken');
     expect(loadMapView(storage, 'a@x.ua')).toEqual({});
+  });
+});
+
+describe('removing a wrong "done" mark', () => {
+  const event = (patch: Partial<ServiceEventDto>): ServiceEventDto => ({
+    id: '1',
+    pointId: 'p',
+    title: 'Планове ТО (Грудень 2026)',
+    serviceMonth: '2026-12',
+    scheduledDate: '2026-12-19',
+    status: 'completed',
+    customStatusId: null,
+    performedByEmail: 'a@b.ua',
+    performedByName: null,
+    completedAt: '2026-12-19T10:00:00.500Z',
+    notes: '',
+    createdByEmail: 'a@b.ua',
+    createdAt: '2026-12-19T10:00:00.000Z',
+    updatedAt: '2026-12-19T10:00:00.000Z',
+    ...patch,
+  });
+
+  it('knows a record made by the one-tap button, which can simply be deleted', () => {
+    expect(isQuickMark(event({}))).toBe(true);
+    expect(isQuickMark(event({ title: 'Планове технічне обслуговування (Грудень 2026)' }))).toBe(true);
+  });
+
+  it('keeps a job that was planned earlier or carries its own text', () => {
+    expect(isQuickMark(event({ createdAt: '2026-12-01T09:00:00.000Z' }))).toBe(false);
+    expect(isQuickMark(event({ title: 'Заміна АКБ' }))).toBe(false);
+    expect(isQuickMark(event({ notes: 'замінили датчик' }))).toBe(false);
   });
 });

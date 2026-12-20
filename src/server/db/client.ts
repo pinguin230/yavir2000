@@ -80,30 +80,6 @@ CREATE INDEX IF NOT EXISTS idx_point_comments_point_id ON point_comments (point_
 
 DO $$
 BEGIN
-  IF to_regclass('equipment_items') IS NULL THEN
-    CREATE TABLE equipment_items (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
-    INSERT INTO equipment_items (name) VALUES
-      ('ППК Yavir Hub'), ('Комплект SICH'), ('Ajax Fibra'), ('Оріон NOVA'),
-      ('Пожежне спостерігання 24/7'), ('Відеоспостереження'), ('Тривожна кнопка ГШР'), ('СКУД');
-  END IF;
-END $$;
-
-DO $$
-BEGIN
-  IF to_regclass('point_categories') IS NULL THEN
-    CREATE TABLE point_categories (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
-    INSERT INTO point_categories (name) VALUES ('Банк'), ('Склад'), ('Приватний будинок');
-  END IF;
-END $$;
-
-CREATE TABLE IF NOT EXISTS point_category_links (
-  point_id UUID NOT NULL REFERENCES service_points(id) ON DELETE CASCADE,
-  category_id INTEGER NOT NULL REFERENCES point_categories(id) ON DELETE CASCADE,
-  PRIMARY KEY (point_id, category_id)
-);
-
-DO $$
-BEGIN
   IF to_regclass('event_statuses') IS NULL THEN
     CREATE TABLE event_statuses (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
     INSERT INTO event_statuses (name) VALUES ('Чекає запчастини'), ('Перенесено');
@@ -112,6 +88,42 @@ END $$;
 
 ALTER TABLE service_events ADD COLUMN IF NOT EXISTS custom_status_id INTEGER
   REFERENCES event_statuses(id) ON DELETE SET NULL;
+
+-- Several assignees per point. The old single columns are copied once and left untouched.
+DO $$
+BEGIN
+  IF to_regclass('point_assignees') IS NULL THEN
+    CREATE TABLE point_assignees (
+      point_id UUID NOT NULL REFERENCES service_points(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      name TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (point_id, email)
+    );
+    INSERT INTO point_assignees (point_id, email, name)
+      SELECT id, lower(assigned_to_email), COALESCE(NULLIF(assigned_to_name, ''), assigned_to_email)
+      FROM service_points WHERE COALESCE(assigned_to_email, '') <> '';
+  END IF;
+END $$;
+
+-- Lviv districts: the six official ones plus any the admin adds.
+DO $$
+BEGIN
+  IF to_regclass('districts') IS NULL THEN
+    CREATE TABLE districts (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    INSERT INTO districts (name) VALUES
+      ('Галицький'), ('Залізничний'), ('Личаківський'), ('Сихівський'), ('Франківський'), ('Шевченківський');
+  END IF;
+END $$;
+
+-- The seven oblast districts; official ones cannot be removed, so this is safe to repeat.
+INSERT INTO districts (name) VALUES
+  ('Дрогобицький'), ('Золочівський'), ('Львівський'), ('Самбірський'), ('Стрийський'), ('Шептицький'), ('Яворівський')
+  ON CONFLICT (name) DO NOTHING;
+
+-- NULL means "the district the coordinates fall into".
+ALTER TABLE service_points ADD COLUMN IF NOT EXISTS district_id INTEGER
+  REFERENCES districts(id) ON DELETE SET NULL;
 `;
 
 export async function runMigrations(execRaw: (query: string) => Promise<unknown>): Promise<void> {

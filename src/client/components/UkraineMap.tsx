@@ -1,6 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import L from 'leaflet';
+import {
+  baseDistrictName,
+  buildDistrictShapes,
+  districtOf,
+  inLvivArea,
+  labelPoint,
+  LVIV_CENTER,
+  type District,
+} from '../lib/districts.js';
 import { loadMapView, saveMapView } from '../lib/map-view.js';
+import { assigneeNames } from '../../shared/schemas.js';
 import {
   Check,
   Compass,
@@ -17,9 +27,6 @@ import type { ServicePointDto } from '../../shared/schemas.js';
 import type { RouteNode } from '../../shared/routing.js';
 import {
   UKRAINE_BOUNDS,
-  UKRAINE_CENTER,
-  UKRAINE_OUTLINE_COORDS,
-  detectNearestRegion,
 } from '../../shared/ukraine.js';
 import { getPointStateForMonth, type PointMonthState } from '../lib/months.js';
 import { searchUkraineAddress, type GeocodedPlace } from '../lib/geocode.js';
@@ -30,6 +37,9 @@ export type MapLayerStyle = 'clean' | 'streets' | 'satellite';
 interface UkraineMapProps {
   viewOwner: string;
   points: ServicePointDto[];
+  /** Unfiltered, so that filtering the pins does not move the borders. */
+  allLvivPoints: ServicePointDto[];
+  districts: District[];
   selectedPointId: string | null;
   selectedMonth: string | 'all';
   isPlacingPoint: boolean;
@@ -150,9 +160,20 @@ function buildYavirMarkerHtml(
   `;
 }
 
+// Tooltips are built as HTML, and these strings are typed by users.
+const DISTRICT_COLORS = [
+  '#2563eb', '#dc2626', '#059669', '#9333ea', '#ea580c', '#0891b2', '#be185d', '#65a30d',
+];
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+}
+
 export function UkraineMap({
   viewOwner,
   points,
+  allLvivPoints,
+  districts,
   selectedPointId,
   selectedMonth,
   isPlacingPoint,
@@ -173,6 +194,7 @@ export function UkraineMap({
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const previewPinRef = useRef<L.Marker | null>(null);
+  const districtsLayerRef = useRef<L.LayerGroup | null>(null);
 
   const [savedView] = useState(() => loadMapView(localStorage, viewOwner));
   const [layerStyle, setLayerStyle] = useState<MapLayerStyle>(savedView.layer ?? 'clean');
@@ -204,9 +226,15 @@ export function UkraineMap({
       [UKRAINE_BOUNDS.maxLat + 1.8, UKRAINE_BOUNDS.maxLng + 2.8],
     );
 
+    // a view saved outside Lviv is not worth returning to
+    const startView =
+      savedView.lat !== undefined && inLvivArea(savedView.lat, savedView.lng!)
+        ? { lat: savedView.lat, lng: savedView.lng!, zoom: savedView.zoom! }
+        : LVIV_CENTER;
+
     const map = L.map(containerRef.current, {
-      center: [savedView.lat ?? UKRAINE_CENTER.lat, savedView.lng ?? UKRAINE_CENTER.lng],
-      zoom: savedView.zoom ?? UKRAINE_CENTER.zoom,
+      center: [startView.lat, startView.lng],
+      zoom: startView.zoom,
       minZoom: 5,
       maxZoom: 19,
       maxBounds,
@@ -222,13 +250,7 @@ export function UkraineMap({
       maxZoom: 19,
     }).addTo(map);
 
-    L.polyline(UKRAINE_OUTLINE_COORDS, {
-      color: '#131515',
-      weight: 1.75,
-      opacity: 0.35,
-      dashArray: '5 5',
-      interactive: false,
-    }).addTo(map);
+    districtsLayerRef.current = L.layerGroup().addTo(map);
 
     routeLayerRef.current = L.layerGroup().addTo(map);
     markersLayerRef.current = L.layerGroup().addTo(map);
@@ -258,7 +280,7 @@ export function UkraineMap({
       setContextSpot({
         lat,
         lng,
-        region: detectNearestRegion(lat, lng),
+        region: baseDistrictName(lat, lng) ?? 'Поза областю',
         x: Math.min(containerPt.x, (containerRef.current?.clientWidth ?? 360) - 245),
         y: Math.min(containerPt.y, (containerRef.current?.clientHeight ?? 500) - 140),
       });
@@ -286,6 +308,7 @@ export function UkraineMap({
       mapRef.current = null;
       routeLayerRef.current = null;
       markersLayerRef.current = null;
+      districtsLayerRef.current = null;
       tileLayerRef.current = null;
     };
   }, []);
@@ -312,6 +335,31 @@ export function UkraineMap({
     if (!el) return;
     el.style.cursor = isPlacingPoint ? 'crosshair' : '';
   }, [isPlacingPoint]);
+
+  const districtShapes = useMemo(
+    () => buildDistrictShapes(districts, allLvivPoints),
+    [districts, allLvivPoints],
+  );
+
+  useEffect(() => {
+    const layer = districtsLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    districtShapes.forEach((shape, index) => {
+      if (!shape.polygons.length) return;
+      const color = DISTRICT_COLORS[index % DISTRICT_COLORS.length]!;
+      L.polygon(
+        shape.polygons.map((rings) =>
+          rings.map((ring) => ring.map(([lng, lat]) => [lat, lng] as [number, number])),
+        ),
+        { color, weight: 2, opacity: 0.8, fillColor: color, fillOpacity: 0.07, interactive: false },
+      ).addTo(layer);
+      L.tooltip({ permanent: true, direction: 'center', className: 'yavir-district' })
+        .setLatLng(labelPoint(shape.polygons))
+        .setContent(escapeHtml(shape.name))
+        .addTo(layer);
+    });
+  }, [districtShapes]);
 
   // Draw Multi-Stop Road Route Directly on Our Map!
   useEffect(() => {
@@ -409,13 +457,13 @@ export function UkraineMap({
         zIndexOffset: isSelected ? 1100 : routeNum !== null ? 800 : state === 'planned' ? 400 : 100,
       });
 
-      const assigneeLine = point.assignedToName
-        ? `<div style="font-size:10px;color:#e2e2dd;margin-top:2px">Інженер: ${point.assignedToName}</div>`
+      const assigneeLine = point.assignees.length
+        ? `<div style="font-size:10px;color:#e2e2dd;margin-top:2px">Інженери: ${escapeHtml(assigneeNames(point.assignees))}</div>`
         : '';
 
       marker.bindTooltip(
-        `<div style="font-weight:600;font-size:12px;line-height:1.3">${routeNum ? `#${routeNum} · ` : ''}${point.title}</div>
-         <div style="font-size:11px;color:#b8b8b3;margin-top:2px">${point.region}${point.address ? ` · ${point.address}` : ''}</div>
+        `<div style="font-weight:600;font-size:12px;line-height:1.3">${routeNum ? `#${routeNum} · ` : ''}${escapeHtml(point.title)}</div>
+         <div style="font-size:11px;color:#b8b8b3;margin-top:2px">${escapeHtml(districtOf(point, districts)?.name ?? '')}${point.address ? ` · ${escapeHtml(point.address)}` : ''}</div>
          ${assigneeLine}`,
         {
           direction: 'top',
@@ -432,7 +480,7 @@ export function UkraineMap({
 
       marker.addTo(layer);
     }
-  }, [points, selectedPointId, selectedMonth, routeStops, onSelectPoint]);
+  }, [points, districts, selectedPointId, selectedMonth, routeStops, onSelectPoint]);
 
   useEffect(() => {
     if (!focusTarget || !mapRef.current) return;
@@ -493,13 +541,13 @@ export function UkraineMap({
     });
   }
 
-  function resetUkraineView() {
+  function resetLvivView() {
     setContextSpot(null);
     if (previewPinRef.current && mapRef.current) {
       mapRef.current.removeLayer(previewPinRef.current);
       previewPinRef.current = null;
     }
-    mapRef.current?.flyTo([UKRAINE_CENTER.lat, UKRAINE_CENTER.lng], UKRAINE_CENTER.zoom, {
+    mapRef.current?.flyTo([LVIV_CENTER.lat, LVIV_CENTER.lng], LVIV_CENTER.zoom, {
       duration: 0.55,
     });
   }
@@ -646,7 +694,7 @@ export function UkraineMap({
 
         {/* Layer Switcher & GPS Locate */}
         {!searchOpenMobile && (
-          <div className="pointer-events-auto flex items-center gap-1.5">
+          <div className="pointer-events-auto min-w-0 flex flex-wrap items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={locateMeOnMap}
@@ -658,12 +706,12 @@ export function UkraineMap({
 
             <button
               type="button"
-              onClick={resetUkraineView}
-              title="Вся Україна"
+              onClick={resetLvivView}
+              title="Увесь Львів"
               className="h-9 w-9 md:w-auto md:px-3 rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] hover:border-[#111111] shadow-sm inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#111111] transition cursor-pointer touch-manipulation"
             >
               <Compass className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Україна</span>
+              <span className="hidden md:inline">Львів</span>
             </button>
 
             <div className="inline-flex items-center rounded-full bg-white/95 backdrop-blur-md border border-[#dcdcd6] shadow-sm p-0.5">

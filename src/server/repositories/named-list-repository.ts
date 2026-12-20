@@ -1,13 +1,13 @@
 import { asc, eq, sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../db/client.js';
-import type { equipmentItems, eventStatuses, pointCategories } from '../db/schema.js';
+import type { districts, eventStatuses } from '../db/schema.js';
 import type { ListItemDto } from '../../shared/schemas.js';
 
-/** An admin-editable list of unique names: equipment chips, object categories, job statuses. */
+/** An admin-editable list of unique names: job statuses, districts. */
 export class NamedListRepository {
   constructor(
     private readonly db: DrizzleDb,
-    private readonly table: typeof equipmentItems | typeof pointCategories | typeof eventStatuses,
+    private readonly table: typeof eventStatuses | typeof districts,
   ) {}
 
   list(): Promise<ListItemDto[]> {

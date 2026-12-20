@@ -1,6 +1,8 @@
+import { districtCenter, districtOf, isCityDistrict, isInLviv, LVIV_CENTER, type District } from './lib/districts.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Undo2,
   ChevronLeft,
   ChevronRight,
   Crosshair,
@@ -31,12 +33,10 @@ import type {
   ServiceStatus,
   ListItemDto,
 } from '../shared/schemas.js';
+import { assigneeNames, isAssignedTo } from '../shared/schemas.js';
 import { optimizeRouteStops, type RouteNode } from '../shared/routing.js';
 import {
   UKRAINE_BOUNDS,
-  UKRAINE_CENTER,
-  UKRAINE_REGIONS,
-  UKRAINE_REGION_CENTERS,
 } from '../shared/ukraine.js';
 import { api, connectRealtimeStream } from './lib/api.js';
 import {
@@ -49,6 +49,7 @@ import {
   formatServiceMonth,
   getCurrentYearMonth,
   getPointStateForMonth,
+  isQuickMark,
   shiftYearMonth,
   matchesStatus,
   type StatusFilter,
@@ -61,11 +62,6 @@ import { PointDetailsPanel } from './components/PointDetailsPanel.js';
 import { PointFormModal } from './components/PointFormModal.js';
 import { AccessModal } from './components/AccessModal.js';
 import { StatusBadges, StatusChips } from './components/StatusChips.js';
-import {
-  CategoryFilter,
-  matchesCategory,
-  type CategoryFilterValue,
-} from './components/CategoryFilter.js';
 import { RoutePlannerPanel } from './components/RoutePlannerPanel.js';
 import { PointsTablePage } from './components/PointsTablePage.js';
 
@@ -82,7 +78,7 @@ function pointToRouteNode(point: ServicePointDto): RouteNode {
     id: `pt-${point.id}`,
     pointId: point.id,
     label: point.title,
-    sublabel: [point.region, point.address].filter(Boolean).join(' · '),
+    sublabel: point.address,
     lat: point.latitude,
     lng: point.longitude,
   };
@@ -92,7 +88,14 @@ export function App() {
   const [token, setToken] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [session, setSession] = useState<AuthSessionDto | null>(null);
-  const [points, setPoints] = useState<ServicePointDto[]>([]);
+  const [allPoints, setPoints] = useState<ServicePointDto[]>([]);
+  const [districts, setDistricts] = useState<District[]>([]);
+  // the map works with Lviv only; points elsewhere stay in the database
+  const points = useMemo(() => allPoints.filter(isInLviv), [allPoints]);
+  const districtNames = useMemo(
+    () => new Map(points.map((p) => [p.id, districtOf(p, districts)?.name ?? ''])),
+    [points, districts],
+  );
   const [colleagues, setColleagues] = useState<AuthorizedUserDto[]>([]);
   const [liveConnected, setLiveConnected] = useState(false);
 
@@ -176,10 +179,8 @@ export function App() {
 
   // Filters
   const [selectedMonth, setSelectedMonth] = useState<string | 'all'>(getCurrentYearMonth());
-  const [selectedRegion, setSelectedRegion] = useState<string>('all');
+  const [selectedDistrict, setSelectedDistrict] = useState<number | 'all'>('all');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
-  const [categories, setCategories] = useState<ListItemDto[]>([]);
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterValue>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [statuses, setStatuses] = useState<ListItemDto[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -234,20 +235,19 @@ export function App() {
   }, []);
 
   const loadWorkspaceData = useCallback(async (activeToken: string) => {
-    const [pts, users, cats, sts] = await Promise.all([
+    const [pts, users, sts, dsts] = await Promise.all([
       api.listPoints(activeToken),
       api.listAuthorizedUsers(activeToken),
-      api.listItems(activeToken, 'categories'),
       api.listItems(activeToken, 'statuses'),
+      api.listItems(activeToken, 'districts'),
     ]);
+    setDistricts(dsts);
+    setSelectedDistrict((current) =>
+      typeof current === 'number' && !dsts.some((d) => d.id === current) ? 'all' : current,
+    );
     setStatuses(sts);
     setStatusFilter((current) =>
       typeof current === 'number' && !sts.some((s) => s.id === current) ? 'all' : current,
-    );
-    setCategories(cats);
-    // a filter on a category that was just removed would hide everything
-    setCategoryFilter((current) =>
-      typeof current === 'number' && !cats.some((c) => c.id === current) ? 'all' : current,
     );
     setPoints(pts);
     setColleagues(users);
@@ -389,23 +389,26 @@ export function App() {
     isFullscreen,
   ]);
 
-  const regionCounts = useMemo(() => {
+  const districtCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const p of points) {
-      counts.set(p.region, (counts.get(p.region) ?? 0) + 1);
-    }
+    for (const name of districtNames.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
     return counts;
-  }, [points]);
+  }, [districtNames]);
+
+  const districtOptions = useMemo(
+    () => districts.map((d) => ({ ...d, count: districtCounts.get(d.name) ?? 0 })),
+    [districts, districtCounts],
+  );
+
+  const fillRouteWithDistrict = (districtId: number) =>
+    handleFillRouteWithPoints(points.filter((p) => districtOf(p, districts)?.id === districtId));
 
   const colleagueCounts = useMemo(() => {
     const counts = new Map<string, number>();
     let unassigned = 0;
     for (const p of points) {
-      if (p.assignedToEmail) {
-        counts.set(p.assignedToEmail, (counts.get(p.assignedToEmail) ?? 0) + 1);
-      } else {
-        unassigned++;
-      }
+      if (p.assignees.length === 0) unassigned++;
+      for (const a of p.assignees) counts.set(a.email, (counts.get(a.email) ?? 0) + 1);
     }
     return { byEmail: counts, unassigned };
   }, [points]);
@@ -413,23 +416,22 @@ export function App() {
   const scopedPoints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return points.filter((p) => {
-      if (!matchesCategory(p, categoryFilter)) return false;
-      if (selectedRegion !== 'all' && p.region !== selectedRegion) return false;
+      if (selectedDistrict !== 'all' && districtOf(p, districts)?.id !== selectedDistrict) return false;
       if (assigneeFilter === 'mine') {
-        if (!session?.email || p.assignedToEmail !== session.email) return false;
+        if (!session?.email || !isAssignedTo(p, session.email)) return false;
       } else if (assigneeFilter === 'unassigned') {
-        if (p.assignedToEmail) return false;
+        if (p.assignees.length > 0) return false;
       } else if (assigneeFilter !== 'all') {
-        if (p.assignedToEmail !== assigneeFilter) return false;
+        if (!isAssignedTo(p, assigneeFilter)) return false;
       }
       if (q) {
         const hay =
-          `${p.title} ${p.region} ${p.address} ${p.description} ${p.assignedToName ?? ''}`.toLowerCase();
+          `${p.title} ${districtNames.get(p.id)} ${p.address} ${assigneeNames(p.assignees)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [points, categoryFilter, selectedRegion, assigneeFilter, session?.email, searchQuery]);
+  }, [points, selectedDistrict, districts, districtNames, assigneeFilter, session?.email, searchQuery]);
 
   const monthStats = useMemo(() => {
     let completed = 0;
@@ -458,7 +460,7 @@ export function App() {
       points.filter(
         (p) =>
           session?.email &&
-          p.assignedToEmail === session.email &&
+          isAssignedTo(p, session.email) &&
           getPointStateForMonth(p, selectedMonth) !== 'completed',
       ),
     [points, session?.email, selectedMonth],
@@ -502,28 +504,19 @@ export function App() {
     [points, navigateToPage],
   );
 
-  const handleRegionChange = (regionName: string) => {
-    setSelectedRegion(regionName);
-    if (activePage === 'map') {
-      if (regionName === 'all') {
-        setFocusTarget((prev) => ({
-          lat: UKRAINE_CENTER.lat,
-          lng: UKRAINE_CENTER.lng,
-          zoom: UKRAINE_CENTER.zoom,
-          seq: (prev?.seq ?? 0) + 1,
-        }));
-      } else {
-        const center = UKRAINE_REGION_CENTERS.find((r) => r.name === regionName);
-        if (center) {
-          setFocusTarget((prev) => ({
-            lat: center.lat,
-            lng: center.lng,
-            zoom: regionName === 'м. Київ' ? 11 : 8,
-            seq: (prev?.seq ?? 0) + 1,
-          }));
-        }
-      }
-    }
+  const handleDistrictChange = (value: string) => {
+    const id = value === 'all' ? 'all' : Number(value);
+    setSelectedDistrict(id);
+    if (activePage !== 'map') return;
+    const center =
+      id === 'all' ? LVIV_CENTER : districtCenter(districts.find((d) => d.id === id), points);
+    setFocusTarget((prev) => ({
+      lat: center.lat,
+      lng: center.lng,
+      // oblast districts are far bigger than city ones
+      zoom: id === 'all' ? LVIV_CENTER.zoom : isCityDistrict(districts.find((d) => d.id === id)) ? 13 : 10,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
   };
 
   const handleMapPickCoordinates = useCallback(
@@ -629,6 +622,21 @@ export function App() {
       return copy;
     });
   };
+
+  async function undoCompletion(point: ServicePointDto, ym?: string) {
+    if (!token) return;
+    const month = ym ?? (selectedMonth === 'all' ? getCurrentYearMonth() : selectedMonth);
+    const done = point.events.filter((e) => e.serviceMonth === month && e.status === 'completed');
+    if (done.length === 0) return;
+    const question = `Зняти позначку «ТО виконано» за ${formatServiceMonth(month)}: «${point.title}»?`;
+    if (!window.confirm(question)) return;
+    for (const event of done) {
+      if (isQuickMark(event)) await api.deleteEvent(token, event.id);
+      else await api.updateEvent(token, event.id, { status: 'planned' });
+    }
+    await loadWorkspaceData(token);
+    showToast(`Позначку ТО знято: ${point.title}`);
+  }
 
   async function completeSinglePointMaintenance(point: ServicePointDto) {
     if (!token) return;
@@ -878,19 +886,18 @@ export function App() {
             points={points}
             colleagues={colleagues}
             statuses={statuses}
-            categories={categories}
-            categoryFilter={categoryFilter}
-            onCategoryFilterChange={setCategoryFilter}
             currentUserEmail={session.email}
             selectedMonth={selectedMonth}
-            selectedRegion={selectedRegion}
+            districts={districts}
+            districtNames={districtNames}
+            selectedDistrict={selectedDistrict}
             assigneeFilter={assigneeFilter}
             statusFilter={statusFilter}
             searchQuery={searchQuery}
             selectedPointId={selectedPointId}
             routeOrderByPointId={routeOrderByPointId}
             onSearchChange={setSearchQuery}
-            onRegionChange={setSelectedRegion}
+            onDistrictChange={setSelectedDistrict}
             onAssigneeFilterChange={setAssigneeFilter}
             onStatusFilterChange={setStatusFilter}
             onOpenCreateModal={() => {
@@ -913,20 +920,13 @@ export function App() {
               await loadWorkspaceData(token);
               showToast(`Видалено об’єктів: ${ids.length}`);
             }}
-            onAssignColleagueBulk={async (ids, email, displayName) => {
-              await Promise.all(
-                ids.map((id) =>
-                  api.updatePoint(token, id, {
-                    assignedToEmail: email,
-                    assignedToName: displayName,
-                  }),
-                ),
-              );
+            onSetAssignees={async (ids, assignees) => {
+              await Promise.all(ids.map((id) => api.updatePoint(token, id, { assignees })));
               await loadWorkspaceData(token);
               showToast(
-                displayName
-                  ? `Закріплено за: ${displayName.split('—')[0]?.trim()}`
-                  : 'Відповідального знято',
+                assignees.length
+                  ? `Закріплено за: ${assigneeNames(assignees)}`
+                  : 'Відповідальних знято',
               );
             }}
             onQuickCompleteBulk={async (ids) => {
@@ -960,6 +960,7 @@ export function App() {
               showToast(`Відмічено ТО для об’єктів: ${ids.length}`);
             }}
             onToggleSingleComplete={completeSinglePointMaintenance}
+            onUndoComplete={undoCompletion}
             onToggleInRoute={handleTogglePointInRoute}
             onBuildRouteFromPoints={handleFillRouteWithPoints}
           />
@@ -1025,19 +1026,16 @@ export function App() {
 
                         <div className="grid grid-cols-2 gap-2">
                           <select
-                            value={selectedRegion}
-                            onChange={(e) => handleRegionChange(e.target.value)}
+                            value={selectedDistrict}
+                            onChange={(e) => handleDistrictChange(e.target.value)}
                             className="w-full rounded-xl bg-[#f6f6f4] border border-transparent focus:bg-white focus:border-[#111111] px-2.5 py-2 text-xs font-medium text-[#111111] focus:outline-none truncate cursor-pointer"
                           >
-                            <option value="all">Вся Україна ({points.length})</option>
-                            {UKRAINE_REGIONS.map((reg) => {
-                              const cnt = regionCounts.get(reg) ?? 0;
-                              return (
-                                <option key={reg} value={reg}>
-                                  {reg} {cnt > 0 ? `(${cnt})` : ''}
-                                </option>
-                              );
-                            })}
+                            <option value="all">Усі райони ({points.length})</option>
+                            {districts.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name} ({districtCounts.get(d.name) ?? 0})
+                              </option>
+                            ))}
                           </select>
 
                           <select
@@ -1059,11 +1057,6 @@ export function App() {
                           </select>
                         </div>
 
-                        <CategoryFilter
-                          categories={categories}
-                          value={categoryFilter}
-                          onChange={setCategoryFilter}
-                        />
 
                         <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#f4f4f1] text-[11px]">
                           {(
@@ -1119,7 +1112,7 @@ export function App() {
                             const doneEvt = monthEvents.find((e) => e.status === 'completed');
                             const plannedEvt = monthEvents.find((e) => e.status === 'planned');
                             const isMine = Boolean(
-                              session.email && p.assignedToEmail === session.email,
+                              session.email && isAssignedTo(p, session.email),
                             );
 
                             return (
@@ -1152,7 +1145,7 @@ export function App() {
                                 <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#666666]">
                                   <MapPin className="w-3 h-3 text-[#999994] shrink-0" />
                                   <span className="truncate">
-                                    {p.region}
+                                    {districtNames.get(p.id)}
                                     {p.address ? ` · ${p.address}` : ''}
                                   </span>
                                 </div>
@@ -1164,15 +1157,15 @@ export function App() {
                                     className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium truncate max-w-[210px] ${
                                       isMine
                                         ? 'bg-[#fef7d6] text-[#5e4900]'
-                                        : p.assignedToName
+                                        : p.assignees.length > 0
                                           ? 'bg-[#f2f2ef] text-[#4a4b48]'
                                           : 'bg-[#f8f8f6] text-[#999994]'
                                     }`}
                                   >
                                     <UserCheck className="w-2.5 h-2.5 shrink-0" />
                                     <span className="truncate">
-                                      {p.assignedToName
-                                        ? p.assignedToName.split('—')[0]?.trim()
+                                      {p.assignees.length > 0
+                                        ? assigneeNames(p.assignees)
                                         : 'Не закріплено'}
                                     </span>
                                   </span>
@@ -1219,6 +1212,18 @@ export function App() {
                                       {routeNum !== null ? `#${routeNum}` : '+ Маршрут'}
                                     </button>
 
+                                    {state === 'completed' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void undoCompletion(p)}
+                                        title="Зняти позначку «ТО виконано»"
+                                        className="inline-flex items-center gap-1 rounded-full border border-[#dcdcd6] hover:border-[#b42318] hover:text-[#b42318] text-[#5e5f5c] px-2.5 py-1 text-[11px] font-medium transition cursor-pointer touch-manipulation"
+                                      >
+                                        <Undo2 className="w-3 h-3" />
+                                        Скасувати
+                                      </button>
+                                    )}
+
                                     {state !== 'completed' && (
                                       <button
                                         type="button"
@@ -1255,6 +1260,8 @@ export function App() {
                         setRouteStops((prev) => prev.filter((s) => s.id !== id))
                       }
                       onClearRoute={() => setRouteStops([])}
+                      districtOptions={districtOptions}
+                      onFillDistrict={fillRouteWithDistrict}
                       onFillMyPending={() => handleFillRouteWithPoints(myPendingPoints)}
                       onFillFilteredPending={() =>
                         handleFillRouteWithPoints(filteredPendingPoints)
@@ -1291,6 +1298,8 @@ export function App() {
               <UkraineMap
                 viewOwner={session.email ?? ''}
                 points={filteredPoints}
+                allLvivPoints={points}
+                districts={districts}
                 selectedPointId={selectedPointId}
                 selectedMonth={selectedMonth}
                 isPlacingPoint={isPlacingPoint}
@@ -1326,6 +1335,8 @@ export function App() {
                       setRouteStops((prev) => prev.filter((s) => s.id !== id))
                     }
                     onClearRoute={() => setRouteStops([])}
+                    districtOptions={districtOptions}
+                    onFillDistrict={fillRouteWithDistrict}
                     onFillMyPending={() => handleFillRouteWithPoints(myPendingPoints)}
                     onFillFilteredPending={() =>
                       handleFillRouteWithPoints(filteredPendingPoints)
@@ -1355,25 +1366,25 @@ export function App() {
         {selectedPoint && mobileTab !== 'route' && (
           <PointDetailsPanel
             point={selectedPoint}
-            categoryNames={categories
-              .filter((c) => selectedPoint.categoryIds.includes(c.id))
-              .map((c) => c.name)}
+            districts={districts}
+            onSetDistrict={async (pointId, districtId) => {
+              await api.updatePoint(token, pointId, { districtId });
+              await loadWorkspaceData(token);
+              showToast('Район оновлено, межі перебудовано');
+            }}
             selectedMonth={selectedMonth}
             colleagues={colleagues}
             currentUserEmail={session.email}
             routeStopNumber={routeOrderByPointId.get(selectedPoint.id) ?? null}
             isFullscreen={isFullscreen}
             onToggleInRoute={handleTogglePointInRoute}
-            onAssignColleague={async (pointId, email, displayName) => {
-              await api.updatePoint(token, pointId, {
-                assignedToEmail: email,
-                assignedToName: displayName,
-              });
+            onSetAssignees={async (pointId, assignees) => {
+              await api.updatePoint(token, pointId, { assignees });
               await loadWorkspaceData(token);
               showToast(
-                displayName
-                  ? `Закріплено за: ${displayName.split('—')[0]?.trim()}`
-                  : 'Відповідального знято',
+                assignees.length
+                  ? `Закріплено за: ${assigneeNames(assignees)}`
+                  : 'Відповідальних знято',
               );
             }}
             onClose={() => setSelectedPointId(null)}
@@ -1407,6 +1418,7 @@ export function App() {
               });
               await loadWorkspaceData(token);
             }}
+            onUndoComplete={undoCompletion}
             onDeleteEvent={async (eventId) => {
               await api.deleteEvent(token, eventId);
               await loadWorkspaceData(token);

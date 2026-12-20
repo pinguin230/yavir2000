@@ -9,6 +9,8 @@ interface NamedListPickerProps {
   canEdit: boolean;
   /** Set for a multiple choice; leave out when each click just adds text. */
   selectedIds?: number[];
+  /** Names that cannot be removed from the list. */
+  locked?: readonly string[];
   onPick: (item: ListItemDto) => void;
   onRemoved?: (id: number) => void;
 }
@@ -18,6 +20,7 @@ export function NamedListPicker({
   list,
   canEdit,
   selectedIds,
+  locked,
   onPick,
   onRemoved,
 }: NamedListPickerProps) {
@@ -52,11 +55,14 @@ export function NamedListPicker({
   return (
     <div className="mb-2">
       <div className="flex flex-wrap gap-1.5">
-        {items.map((item) => (
+        {items.map((item) => {
+          const removable = editing && !locked?.includes(item.name);
+          return (
           <button
             key={item.id}
             type="button"
             aria-pressed={selectedIds?.includes(item.id)}
+            disabled={editing && !removable}
             onClick={() =>
               editing
                 ? void run(async () => {
@@ -65,9 +71,9 @@ export function NamedListPicker({
                   })
                 : onPick(item)
             }
-            title={editing ? `Прибрати «${item.name}» зі списку` : undefined}
+            title={removable ? `Прибрати «${item.name}» зі списку` : undefined}
             className={`inline-flex items-center gap-1 rounded-full text-[11px] font-medium px-2.5 py-1.5 transition cursor-pointer touch-manipulation ${
-              editing
+              removable
                 ? 'bg-[#fef3f2] text-[#b42318]'
                 : selectedIds?.includes(item.id)
                   ? 'bg-[#131515] text-[#fdd746]'
@@ -75,9 +81,10 @@ export function NamedListPicker({
             }`}
           >
             {editing || selectedIds ? item.name : `+ ${item.name}`}
-            {editing && <X className="w-3 h-3" />}
+            {removable && <X className="w-3 h-3" />}
           </button>
-        ))}
+          );
+        })}
         {canEdit && (
           <button
             type="button"

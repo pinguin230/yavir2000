@@ -8,12 +8,14 @@ import type { DrizzleDb } from './db/client.js';
 import { AccessRepository } from './repositories/access-repository.js';
 import { MapRepository, NotFoundError } from './repositories/map-repository.js';
 import { NamedListRepository } from './repositories/named-list-repository.js';
-import { equipmentItems, eventStatuses, pointCategories } from './db/schema.js';
+import { districts, eventStatuses } from './db/schema.js';
+import { BASE_DISTRICTS } from '../shared/district-names.js';
 import type { TokenVerifier, VerifiedIdentity } from './auth/verifier.js';
 import { EventBroadcaster } from './realtime/broadcaster.js';
 import {
   addAuthorizedUserSchema,
   addListItemSchema,
+  isAssignedTo,
   createCommentSchema,
   createEventSchema,
   createPointSchema,
@@ -210,8 +212,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       if (query?.month && !p.events.some((e) => e.serviceMonth === query.month)) return false;
       if (query?.assignedTo) {
         if (query.assignedTo === 'unassigned') {
-          if (p.assignedToEmail) return false;
-        } else if (p.assignedToEmail !== query.assignedTo.toLowerCase()) {
+          if (p.assignees.length > 0) return false;
+        } else if (!isAssignedTo(p, query.assignedTo)) {
           return false;
         }
       }
@@ -370,11 +372,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return reply.status(204).send();
   });
 
-  // Admin-editable lists: equipment chips and object categories
+  // Admin-editable lists: job statuses and districts
   for (const [url, table] of [
-    ['/api/equipment', equipmentItems],
-    ['/api/categories', pointCategories],
     ['/api/statuses', eventStatuses],
+    ['/api/districts', districts],
   ] as const) {
     const repo = new NamedListRepository(options.db, table);
 
@@ -394,6 +395,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const id = Number((req.params as { id: string }).id);
       if (!Number.isInteger(id)) {
         return reply.status(404).send({ code: 'NOT_FOUND', message: 'Пункт не знайдено' });
+      }
+      // the official districts carry the map borders
+      if (url === '/api/districts') {
+        const item = (await repo.list()).find((entry) => entry.id === id);
+        if (item && (BASE_DISTRICTS as readonly string[]).includes(item.name)) {
+          return reply
+            .status(400)
+            .send({ code: 'BASE_DISTRICT', message: 'Офіційний район прибрати не можна' });
+        }
       }
       await repo.remove(id);
       broadcaster.emit('point:updated', { actorEmail: req.authorizedUser!.email });

@@ -10,6 +10,13 @@ export type ServiceStatus = z.infer<typeof serviceStatusSchema>;
 export const serviceMonthRegex = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const isoDateRegex = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
+export const assigneeSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Некоректна пошта відповідального'),
+  name: z.string().trim().min(1).max(120),
+});
+
+export type Assignee = z.infer<typeof assigneeSchema>;
+
 export const createPointSchema = z.object({
   title: z.string().trim().min(2, 'Вкажіть назву об’єкта (мінімум 2 символи)').max(160),
   region: z.string().trim().min(2, 'Оберіть область України').max(80),
@@ -22,16 +29,9 @@ export const createPointSchema = z.object({
     .number()
     .min(UKRAINE_BOUNDS.minLng, 'Довгота поза межами карти України')
     .max(UKRAINE_BOUNDS.maxLng, 'Довгота поза межами карти України'),
-  description: z.string().trim().max(1000).default(''),
-  categoryIds: z.array(z.number().int().positive()).max(50).optional(),
-  assignedToEmail: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email('Некоректна пошта відповідального')
-    .nullable()
-    .optional(),
-  assignedToName: z.string().trim().max(120).nullable().optional(),
+  description: z.string().trim().max(1000).optional(),
+  assignees: z.array(assigneeSchema).max(30).optional(),
+  districtId: z.number().int().positive().nullable().optional(),
 });
 
 export type CreatePointInput = z.infer<typeof createPointSchema>;
@@ -128,9 +128,9 @@ export interface ServicePointDto {
   latitude: number;
   longitude: number;
   description: string;
-  categoryIds: number[];
-  assignedToEmail: string | null;
-  assignedToName: string | null;
+  assignees: Assignee[];
+  /** Set by hand; null means the district is taken from the coordinates. */
+  districtId: number | null;
   createdByEmail: string;
   createdByName: string;
   createdAt: string;
@@ -172,4 +172,13 @@ export const addListItemSchema = z.object({
 export interface ListItemDto {
   id: number;
   name: string;
+}
+
+export function isAssignedTo(point: { assignees: Assignee[] }, email: string): boolean {
+  return point.assignees.some((a) => a.email === email.toLowerCase());
+}
+
+/** Short names for lists: the job title after the dash is dropped. */
+export function assigneeNames(assignees: Assignee[]): string {
+  return assignees.map((a) => a.name.split('—')[0]!.trim()).join(', ');
 }

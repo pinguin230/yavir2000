@@ -1,3 +1,4 @@
+import { LVIV_AREA } from './districts.js';
 import { UKRAINE_BOUNDS, UKRAINE_REGIONS, detectNearestRegion } from '../../shared/ukraine.js';
 
 export interface GeocodedPlace {
@@ -33,6 +34,9 @@ export async function searchUkraineAddress(query: string): Promise<GeocodedPlace
     addressdetails: '1',
     limit: '6',
     'accept-language': 'uk',
+    // only Lviv oblast
+    viewbox: `${LVIV_AREA.minLng},${LVIV_AREA.maxLat},${LVIV_AREA.maxLng},${LVIV_AREA.minLat}`,
+    bounded: '1',
   });
 
   const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {

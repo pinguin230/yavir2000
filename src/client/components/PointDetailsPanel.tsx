@@ -1,3 +1,4 @@
+import { districtOf, type District } from '../lib/districts.js';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   Calendar,
@@ -28,6 +29,8 @@ import {
   formatServiceMonth,
   getCurrentYearMonth,
 } from '../lib/months.js';
+import { AssigneePicker } from './AssigneePicker.js';
+import { isAssignedTo, type Assignee } from '../../shared/schemas.js';
 import { NamedListPicker } from './NamedListPicker.js';
 
 interface PointDetailsPanelProps {
@@ -35,7 +38,8 @@ interface PointDetailsPanelProps {
   canEditLists: boolean;
   statuses: ListItemDto[];
   onSetCustomStatus: (eventId: string, customStatusId: number | null) => Promise<void>;
-  categoryNames: string[];
+  districts: District[];
+  onSetDistrict: (pointId: string, districtId: number | null) => Promise<void>;
   point: ServicePointDto;
   selectedMonth: string | 'all';
   colleagues: AuthorizedUserDto[];
@@ -43,11 +47,7 @@ interface PointDetailsPanelProps {
   routeStopNumber: number | null;
   isFullscreen?: boolean;
   onToggleInRoute: (point: ServicePointDto) => void;
-  onAssignColleague: (
-    pointId: string,
-    email: string | null,
-    displayName: string | null,
-  ) => Promise<void>;
+  onSetAssignees: (pointId: string, assignees: Assignee[]) => Promise<void>;
   onClose: () => void;
   onEditPoint: (point: ServicePointDto) => void;
   onDeletePoint: (pointId: string) => Promise<void>;
@@ -58,6 +58,7 @@ interface PointDetailsPanelProps {
     notes?: string,
   ) => Promise<void>;
   onDeleteEvent: (eventId: string) => Promise<void>;
+  onUndoComplete: (point: ServicePointDto, month: string) => Promise<void>;
   onAddComment: (pointId: string, content: string) => Promise<void>;
   onDeleteComment: (commentId: string) => Promise<void>;
 }
@@ -72,7 +73,8 @@ export function PointDetailsPanel({
   canEditLists,
   statuses,
   onSetCustomStatus,
-  categoryNames,
+  districts,
+  onSetDistrict,
   point,
   selectedMonth,
   colleagues,
@@ -80,13 +82,14 @@ export function PointDetailsPanel({
   routeStopNumber,
   isFullscreen,
   onToggleInRoute,
-  onAssignColleague,
+  onSetAssignees,
   onClose,
   onEditPoint,
   onDeletePoint,
   onCreateEvent,
   onToggleEventStatus,
   onDeleteEvent,
+  onUndoComplete,
   onAddComment,
   onDeleteComment,
 }: PointDetailsPanelProps) {
@@ -155,19 +158,16 @@ export function PointDetailsPanel({
     }
   }
 
-  async function handleAssigneeChange(nextEmail: string) {
+  async function handleAssigneesChange(next: Assignee[]) {
     setAssignBusy(true);
     try {
-      if (!nextEmail) {
-        await onAssignColleague(point.id, null, null);
-      } else {
-        const found = colleagues.find((c) => c.email === nextEmail);
-        await onAssignColleague(point.id, nextEmail, found?.displayName ?? nextEmail);
-      }
+      await onSetAssignees(point.id, next);
     } finally {
       setAssignBusy(false);
     }
   }
+
+  const me = colleagues.find((c) => c.email === currentUserEmail);
 
   async function handleCreateEvent(e: FormEvent) {
     e.preventDefault();
@@ -259,17 +259,23 @@ export function PointDetailsPanel({
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 mb-1">
-              <span className="inline-flex items-center rounded-full bg-[#f3f3f0] px-2.5 py-0.5 text-[11px] font-medium text-[#111111]">
-                {point.region}
-              </span>
-              {categoryNames.map((name) => (
-                <span
-                  key={name}
-                  className="inline-flex items-center rounded-full bg-[#fef7d6] px-2.5 py-0.5 text-[11px] font-medium text-[#111111]"
-                >
-                  {name}
-                </span>
-              ))}
+              <select
+                aria-label="Район"
+                value={point.districtId ?? ''}
+                onChange={(e) =>
+                  void onSetDistrict(point.id, e.target.value ? Number(e.target.value) : null)
+                }
+                className="rounded-full bg-[#f3f3f0] px-2 py-0.5 text-[11px] font-medium text-[#111111] cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#111111]"
+              >
+                <option value="">
+                  {districtOf({ ...point, districtId: null }, districts)?.name ?? 'Поза областю'} (за адресою)
+                </option>
+                {districts.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <h2 className="text-[15px] font-semibold text-[#111111] leading-snug">
@@ -341,40 +347,35 @@ export function PointDetailsPanel({
         </div>
 
         <div className={collapsed ? 'hidden md:contents' : 'contents'}>
-        {/* Colleague Assignment Selector */}
-        <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#fafaf8] border border-[#e6e6e1] px-2.5 py-1.5">
-          <UserCheck className="w-3.5 h-3.5 text-[#5e5f5c] shrink-0" />
-          <span className="text-[11px] text-[#666666] shrink-0">Відповідальний:</span>
-          <select
-            disabled={assignBusy}
-            value={point.assignedToEmail ?? ''}
-            onChange={(e) => void handleAssigneeChange(e.target.value)}
-            className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-[#111111] focus:outline-none cursor-pointer truncate"
-          >
-            <option value="">Не закріплено</option>
-            {colleagues.map((c) => (
-              <option key={c.id} value={c.email}>
-                {c.displayName} {c.email === currentUserEmail ? '(Ви)' : ''}
-              </option>
-            ))}
-          </select>
-          {currentUserEmail && point.assignedToEmail !== currentUserEmail && (
+        {/* Assignees: any number of colleagues */}
+        <div className="mt-2.5 flex items-start gap-2">
+          <UserCheck className="w-3.5 h-3.5 mt-2.5 text-[#5e5f5c] shrink-0" />
+          <div className="flex-1 min-w-0">
+            <AssigneePicker
+              colleagues={colleagues}
+              value={point.assignees}
+              currentUserEmail={currentUserEmail}
+              disabled={assignBusy}
+              onChange={(next) => void handleAssigneesChange(next)}
+            />
+          </div>
+          {me && !isAssignedTo(point, me.email) && (
             <button
               type="button"
               disabled={assignBusy}
-              onClick={() => void handleAssigneeChange(currentUserEmail)}
-              className="shrink-0 rounded-full bg-[#f0f0ed] hover:bg-[#fdd746] px-2 py-0.5 text-[10px] font-semibold text-[#111111] transition cursor-pointer touch-manipulation"
+              onClick={() =>
+                void handleAssigneesChange([
+                  ...point.assignees,
+                  { email: me.email, name: me.displayName },
+                ])
+              }
+              className="shrink-0 mt-1.5 rounded-full bg-[#f0f0ed] hover:bg-[#fdd746] px-2 py-1 text-[10px] font-semibold text-[#111111] transition cursor-pointer touch-manipulation"
             >
-              На себе
+              + Я
             </button>
           )}
         </div>
 
-        {point.description && (
-          <div className="mt-2.5 rounded-xl bg-[#f8f8f6] border border-[#ecece7] px-3 py-2 text-xs text-[#4a4b48] leading-relaxed">
-            {point.description}
-          </div>
-        )}
 
         {/* Quick 1-Tap Completion Banner for Active Month */}
         <div className="mt-2.5">
@@ -410,6 +411,15 @@ export function PointDetailsPanel({
                   {formatDateTimeUk(completedInActiveMonth.completedAt)}
                 </div>
               </div>
+              <div className="shrink-0 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void onUndoComplete(point, activeMonth)}
+                title="Зняти позначку «ТО виконано»"
+                className="rounded-full bg-white border border-[#dcdcd6] hover:border-[#b42318] hover:text-[#b42318] text-[#5e5f5c] px-2.5 py-1 text-[11px] font-medium cursor-pointer touch-manipulation"
+              >
+                Скасувати
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -421,6 +431,7 @@ export function PointDetailsPanel({
               >
                 + Ще
               </button>
+              </div>
             </div>
           ) : (
             <div className="rounded-xl bg-[#f6f6f4] border border-[#e3e3df] px-3 py-2 flex items-center justify-between gap-2">
